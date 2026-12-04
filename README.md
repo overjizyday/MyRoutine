@@ -6,8 +6,8 @@
 - [개발 현황](DEVELOPMENT_STATUS.md)
 - [자동 테스트 결과](TEST_RESULTS.md)
 - [실기기 테스트 계획](DEVICE_TEST_PLAN.md)
-- [v0.3 테스트용 APK ZIP](https://github.com/overjizyday/MyRoutine/actions/runs/47295556714/artifacts/15821769433)
+- [v0.4 테스트용 APK ZIP](https://github.com/overjizyday/MyRoutine/actions/runs/47297025418/artifacts/15822996754)
 
 - [개발 로드맵](ROADMAP.md)
 
-v0.2 실기기 기본 기능 4/4 사용자 확인. v0.3 서버 테스트 20/20 및 APK/lint 성공, 시간 블록 실기기 확인 필요.
+v0.3 실기기 사용자 정상 작동 보고. v0.4 서버 테스트 20/20 및 APK/lint 성공, 집중 예고 모드 실기기 확인 필요.
