@@ -34,6 +34,34 @@ class StoreTests(unittest.TestCase):
             (d/'token.txt').write_text(invalid)
             with self.assertRaises(ValueError): load_token(d)
 
+    def test_block_boundaries_and_priority(self):
+        a=self.s.save_block('공부','수학',100,120,'once',1)
+        b=self.s.save_block('운동','걷기',160,60,'once',2)
+        self.assertIsNone(self.s.blocks(99)['active'])
+        self.assertEqual(self.s.blocks(100)['active']['id'],a)
+        self.assertEqual(self.s.blocks(160)['active']['id'],b)
+        self.assertIsNone(self.s.blocks(220)['active'])
+        self.assertTrue(self.s.delete_block(b))
+        self.assertEqual(self.s.blocks(160)['active']['id'],a)
+    def test_block_recurrence_and_edit(self):
+        a=self.s.save_block('공부','수학',100,120,'daily')
+        self.assertEqual(self.s.blocks(86500)['active']['occurrence_start'],86500)
+        self.assertEqual(self.s.save_block('공부','영어',100,120,'weekly',0,a),a)
+        self.assertIsNone(self.s.blocks(86500)['active'])
+        self.assertEqual(Store(self.path).blocks(604900)['active']['title'],'영어')
+    def test_block_weekdays(self):
+        from datetime import datetime
+        from server.server import KST
+        friday=int(datetime(2026,12,4,23,30,tzinfo=KST).timestamp())
+        a=self.s.save_block('공부','야간',friday,7200,'weekdays')
+        self.assertEqual(self.s.blocks(friday+3600)['active']['id'],a)
+        self.assertIsNone(self.s.blocks(friday+86400)['active'])
+        self.assertEqual(self.s.blocks(friday+3*86400)['active']['id'],a)
+    def test_block_validation(self):
+        for args in [('', 'x',100,60,'once',0),('x','x',100,0,'once',0),('x','x',100,60,'bad',0),('x','x',100,60,'once',10)]:
+            with self.assertRaises(ValueError):self.s.save_block(*args)
+        self.assertIsNone(self.s.save_block('x','x',100,60,'once',0,'missing'))
+
 class HTTPTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.server=Server(('127.0.0.1',0),Store(Path(self.tmp.name)/'db'),'a'*64);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.base='http://127.0.0.1:'+str(self.server.server_port)
@@ -57,6 +85,18 @@ class HTTPTests(unittest.TestCase):
             self.assertIn(b'400',body)
             self.assertIn(b'Bad request version',body)
         self.assertEqual(self.call('/api/health')[0],200)
+    def test_block_http(self):
+        d={'theme':'공부','title':'수학','start_at':int(time.time())-1,'duration':120,'repeat':'once','priority':1}
+        self.assertEqual(self.call('/api/blocks',auth=False)[0],401)
+        code,created=self.call('/api/blocks',d)
+        self.assertEqual(code,201)
+        bid=created['id']
+        self.assertEqual(self.call('/api/blocks')[1]['active']['id'],bid)
+        d.update(id=bid,title='영어')
+        self.assertEqual(self.call('/api/blocks',d)[0],200)
+        self.assertEqual(self.call('/api/blocks')[1]['blocks'][0]['title'],'영어')
+        self.assertEqual(self.call('/api/blocks/delete',{'id':bid})[0],200)
+        self.assertIsNone(self.call('/api/blocks')[1]['active'])
     def test_page(self):
         with urllib.request.urlopen(self.base+'/') as r: self.assertIn(b'MyRoutine',r.read())
 
