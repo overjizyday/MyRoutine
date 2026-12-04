@@ -39,8 +39,17 @@ jobs:
           gradle-version: '8.9'
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
         working-directory: android
+      - name: Name APK by app version
+        id: apk
+        shell: bash
+        run: |
+          VERSION=$(sed -nE "s/^[[:space:]]*versionName '([0-9.]+)'[[:space:]]*$/\1/p" android/app/build.gradle)
+          test -n "$VERSION"
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/MyRoutine-v$VERSION-debug.apk"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: MyRoutine-v0.2-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: MyRoutine-v${{ steps.apk.outputs.version }}-debug
+          path: dist/MyRoutine-v${{ steps.apk.outputs.version }}-debug.apk
           if-no-files-found: error
