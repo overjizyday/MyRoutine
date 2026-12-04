@@ -23,7 +23,7 @@ final class FocusOverlay {
     private View panel;
     private TextView remaining;
     private String foreground="",shown="";
-    private long lastEvent, lastQuery, lastPackages;
+    private long lastEvent, lastQuery, lastPackages, homeGraceUntil;
     private final Set<String> launchable=new HashSet<>(),essential=new HashSet<>();
 
     FocusOverlay(Context c,Runnable stop){
@@ -53,7 +53,7 @@ final class FocusOverlay {
             for(ResolveInfo info:pm.queryIntentActivities(intent,0))if(info.activityInfo!=null)essential.add(info.activityInfo.packageName);
         }
         TelecomManager telecom=context.getSystemService(TelecomManager.class);
-        if(telecom!=null){String dialer=telecom.getDefaultDialerPackage();if(dialer!=null)essential.add(dialer);}
+        if(telecom!=null)try{String dialer=telecom.getDefaultDialerPackage();if(dialer!=null)essential.add(dialer);}catch(SecurityException ignored){}
         lastPackages=now;
     }
     private boolean updateForeground(){
@@ -78,7 +78,7 @@ final class FocusOverlay {
     void tick(long end,long lease){
         long now=SystemClock.elapsedRealtime();
         try{
-            if(!prefs.getBoolean("enabled",false)||!prefs.getBoolean("blocking",false)||now>=Math.min(end,lease)
+            if(now<homeGraceUntil||!prefs.getBoolean("enabled",false)||!prefs.getBoolean("blocking",false)||now>=Math.min(end,lease)
                     ||!Settings.canDrawOverlays(context)||!usageGranted(context)){
                 reset();return;
             }
@@ -107,7 +107,7 @@ final class FocusOverlay {
         note.setTextSize(17);note.setTextColor(Color.WHITE);note.setGravity(Gravity.CENTER);layout.addView(note);
         remaining=new TextView(context);remaining.setTextSize(22);remaining.setTextColor(Color.WHITE);layout.addView(remaining);
         Button home=new Button(context);home.setText("홈으로 돌아가기");layout.addView(home);
-        home.setOnClickListener(v->{reset();try{context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException e){stop.run();}});
+        home.setOnClickListener(v->{reset();homeGraceUntil=SystemClock.elapsedRealtime()+3000;try{context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException e){stop.run();}});
         Button exit=new Button(context);exit.setText("집중 모드 즉시 해제");layout.addView(exit);
         exit.setOnClickListener(v->{reset();stop.run();});
         WindowManager.LayoutParams params=new WindowManager.LayoutParams(
