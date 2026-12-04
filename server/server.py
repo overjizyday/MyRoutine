@@ -1,4 +1,4 @@
-"""MyRoutine v0.1: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.3: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
@@ -19,7 +19,11 @@ class Store:
                 body TEXT NOT NULL, next_at INTEGER NOT NULL, period INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL,
                 title TEXT NOT NULL, body TEXT NOT NULL, due INTEGER NOT NULL, ack INTEGER,
-                UNIQUE(schedule_id,due));''')
+                UNIQUE(schedule_id,due));
+            CREATE TABLE IF NOT EXISTS time_blocks(
+                id TEXT PRIMARY KEY, theme TEXT NOT NULL, title TEXT NOT NULL,
+                start_at INTEGER NOT NULL, duration INTEGER NOT NULL,
+                repeat TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0);''')
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -35,6 +39,48 @@ class Store:
         sid=uuid.uuid4().hex
         with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
         return sid
+    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None):
+        if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
+        if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
+        if type(start_at) is not int or not 0<=start_at<=4102444800: raise ValueError('잘못된 시작 시간')
+        if type(duration) is not int or not 60<=duration<=86400: raise ValueError('시간 길이는 1~1440분')
+        if repeat not in ('once','daily','weekly','weekdays'): raise ValueError('잘못된 반복')
+        if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
+        if block_id is not None and not isinstance(block_id,str): raise ValueError('id 필요')
+        with self.db() as db:
+            if block_id is None:
+                block_id=uuid.uuid4().hex
+                db.execute('INSERT INTO time_blocks VALUES(?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority))
+            else:
+                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,block_id)).rowcount
+                if not changed: return None
+        return block_id
+    def delete_block(self,block_id):
+        with self.db() as db:
+            return db.execute('DELETE FROM time_blocks WHERE id=?',(block_id,)).rowcount>0
+    @staticmethod
+    def occurrence(block,now):
+        start=block['start_at']; repeat=block['repeat']
+        if now<start: return None
+        if repeat!='once':
+            period=604800 if repeat=='weekly' else 86400
+            start+=((now-start)//period)*period
+            if repeat=='weekdays':
+                while datetime.fromtimestamp(start,KST).weekday()>=5:
+                    start-=86400
+                if start<block['start_at']: return None
+        return start if start<=now<start+block['duration'] else None
+    def blocks(self,now=None):
+        now=int(time.time()) if now is None else now
+        with self.db() as db:
+            blocks=[dict(r) for r in db.execute('SELECT * FROM time_blocks ORDER BY start_at,id')]
+        active=[]
+        for b in blocks:
+            start=self.occurrence(b,now)
+            if start is not None:
+                active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
+        active.sort(key=lambda b:(b['priority'],b['occurrence_start'],b['id']),reverse=True)
+        return {'blocks':blocks,'active':active[0] if active else None,'server_time':now}
     def tick(self, now=None):
         now=int(time.time()) if now is None else now
         with self.db() as db:
@@ -90,12 +136,20 @@ class Handler(BaseHTTPRequestHandler):
             if method=='GET':
                 if path=='/api/pending': return self.respond(200,{'events':s.pending()})
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
-                if path=='/api/health': return self.respond(200,{'version':'0.1','time':int(time.time())})
+                if path=='/api/blocks': return self.respond(200,s.blocks())
+                if path=='/api/health': return self.respond(200,{'version':'0.3','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/blocks':
+                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'))
+                    return self.respond(200 if data.get('id') else 201,{'id':bid}) if bid else self.respond(404,{'error':'없는 시간 블록'})
+                if path=='/api/blocks/delete':
+                    if not isinstance(data.get('id'),str): raise ValueError('id 필요')
+                    ok=s.delete_block(data['id'])
+                    return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/schedules':
                     sid=s.add(data.get('title'),data.get('body',''),data.get('due'),data.get('period',0)); s.tick()
                     return self.respond(201,{'id':sid})
