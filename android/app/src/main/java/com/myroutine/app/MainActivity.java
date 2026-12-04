@@ -24,7 +24,7 @@ public class MainActivity extends Activity {
             });
             scroll.requestApplyInsets();
         }
-        TextView title=new TextView(this);title.setText("MyRoutine v0.3");title.setTextSize(28);layout.addView(title);
+        TextView title=new TextView(this);title.setText("MyRoutine v0.4");title.setTextSize(28);layout.addView(title);
         TextView desc=new TextView(this);desc.setText("Tailscale 개인 알림 수신기\n공기계 서버 주소와 인증 키를 입력하세요.");layout.addView(desc);
         address=new EditText(this);address.setSingleLine(true);address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);address.setHint("http://100.x.x.x:8765");address.setText(prefs.getString("address",""));layout.addView(address);
         token=new EditText(this);token.setSingleLine(true);token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("token.txt 인증 키");token.setText(prefs.getString("token",""));layout.addView(token);
@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
         Button stop=new Button(this);stop.setText("수신 중지");layout.addView(stop);stop.setOnClickListener(v->{stopService(new Intent(this,ReminderService.class));prefs.edit().putString("status","수신 중지됨").apply();});
         Button manage=new Button(this);manage.setText("일정 관리 / 알림 추가");layout.addView(manage);manage.setOnClickListener(v->startActivity(new Intent(this,ScheduleActivity.class)));
         Button blocks=new Button(this);blocks.setText("테마별 시간 블록");layout.addView(blocks);blocks.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class)));
+        Button focus=new Button(this);focus.setText("집중 모드 / 허용 앱");layout.addView(focus);focus.setOnClickListener(v->startActivity(new Intent(this,FocusActivity.class)));
         Button settings=new Button(this);settings.setText("앱 설정 (배터리 / 알림)");layout.addView(settings);settings.setOnClickListener(v->startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))));
         status=new TextView(this);status.setTextSize(16);layout.addView(status);
         TextView note=new TextView(this);note.setText("수신 중에는 상시 알림이 표시됩니다. Tailscale을 연결하고 배터리 제한을 해제하세요. 강제 종료·재부팅 후에는 앱을 다시 열어 수신을 시작하세요. 절전 시 수신이 지연될 수 있습니다.");layout.addView(note);
