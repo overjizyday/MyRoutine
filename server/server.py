@@ -72,7 +72,7 @@ class Store:
         if first.isoformat()!=first_date or last.isoformat()!=last_date or not date(2000,1,1)<=first<=last<=date(2100,1,1):
             raise ValueError('학기 날짜 확인')
         if type(days) is not int or not 1<=days<=127: raise ValueError('요일을 하나 이상 선택하세요')
-        if type(start_min) is not int or type(end_min) is not int or not 0<=start_min<end_min<=1440: raise ValueError('같은 날의 시작/종료 시각 확인')
+        if type(start_min) is not int or type(end_min) is not int or not 0<=start_min<end_min<1440: raise ValueError('같은 날의 시작/종료 시각 확인')
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if class_id is not None and (not isinstance(class_id,str) or not class_id): raise ValueError('id 필요')
         values=(title.strip(),theme.strip(),first_date,last_date,days,start_min,end_min,priority)
