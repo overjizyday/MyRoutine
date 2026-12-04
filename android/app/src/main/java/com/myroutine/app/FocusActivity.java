@@ -30,7 +30,7 @@ public class FocusActivity extends Activity {
                 v.setPadding(b.left,b.top,b.right,b.bottom);return insets;
             });scroll.requestApplyInsets();
         }
-        label(root,"집중 모드 · v0.6.1",24);
+        label(root,"집중 모드 · v0.7",24);
         button(root,"뒤로").setOnClickListener(v->finish());
         label(root,"시간 블록의 테마와 연결됩니다. 학기 시간표와는 별개입니다. 집중 모드를 활성화하면 두 권한이 허용된 상태에서 앱 제한이 자동 적용됩니다. 해제는 이 화면에서 할 수 있습니다.",16);
         state=label(root,"",18);
