@@ -8,4 +8,6 @@
 - [실기기 테스트 계획](DEVICE_TEST_PLAN.md)
 - [v0.1 테스트용 APK ZIP](https://github.com/overjizyday/MyRoutine/actions/runs/47291037773/artifacts/15818728918)
 
-현재 APK 빌드 및 Lint 성공, 서버 테스트 14/14 통과. 실기기 검증 전 개발판.
+- [개발 로드맵](ROADMAP.md)
+
+v0.1 서버 테스트 15/15 및 APK 빌드 성공, 사용자 실기기 연결 정상 확인. v0.2 앱 내 일정 관리 소스 개발 중. 실제 알림 수신과 v0.2 빌드 확인 필요.
