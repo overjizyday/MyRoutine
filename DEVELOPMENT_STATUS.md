@@ -18,3 +18,7 @@
 - CI run 47291037773, 소스 2796b48becc7d3b2f86412c2b01b62598ddb5962: 서버 14/14, assembleDebug 및 lintDebug 성공, APK artifact 15818728918 업로드 확인.
 - DEVICE_TEST_PLAN.md 작성. 실제 공기계 및 갤럭시 연결/수신, 잠금화면, VPN 재연결, 장시간 시험은 전부 미실행. 현재 상태는 실기기 테스트용 빌드이며 안정판 아님.
 - 다음 작업: 사용자가 D01~D05 수행 후 결과를 전달하면 오류 재현 및 수정. 이후 D06~D12 검증. 기존 MyEngineeringNote 변경 금지 유지.
+
+## 3차 실기기 오류 수정 (2026-12-04)
+- 공기계 Python 3.13에서 잘못된 HTTP 요청의 로그 처리 중 Handler.path 미생성으로 AttributeError 발생. getattr로 수정, 원시 소켓 회귀 테스트 추가. 실제 재연결과 최신 CI 결과 확인 필요.
+- HTTPS를 HTTP 전용 8765 포트에 입력한 경우에도 유사 로그가 발생할 수 있음(원인 미확정). 앱/브라우저에는 http://공기계_Tailscale_IP:8765 사용. APK 변경 없음.
