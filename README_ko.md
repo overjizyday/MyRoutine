@@ -20,7 +20,7 @@ cat ~/.myroutine/token.txt
 ## 2. 갤럭시 APK 빌드
 현재 배포 ZIP에는 APK가 없으며 Android 소스만 포함된다. 빌드 및 실기기 테스트 전 개발 초판이다.
 - PC: Android Studio에서 `android/` 폴더를 열고 JDK 17, Android SDK 35, Gradle 8.9로 동기화한 후 Build APK(s). 또는 해당 도구가 설치된 환경에서 `cd android && gradle :app:assembleDebug :app:lintDebug` 실행.
-- GitHub: 별도의 비공개 `MyRoutine` 저장소를 만들고 압축 안의 프로젝트 내용 전체(숨김 `.github/` 포함)를 저장소 루트에 push한다. Actions의 `Test and build APK` 실행 성공 시 `MyRoutine-v0.1-debug` artifact를 내려받아 압축을 풀면 `app-debug.apk`를 얻는다. 현재 workflow는 작성만 했고 실제 실행되지 않았다.
+- GitHub: 별도의 비공개 `MyRoutine` 저장소를 만들고 압축 안의 프로젝트 내용 전체(숨김 `.github/` 포함)를 저장소 루트에 push한다. Actions의 `Test and build APK` 실행 성공 시 `MyRoutine-v0.1-debug` artifact를 내려받아 압축을 풀면 `app-debug.apk`를 얻는다. 최초 CI는 서버 테스트 통과 후 SDK 설정에서 실패했다. 수정된 workflow의 실행 결과를 Actions에서 확인한다.
 - CI의 디버그 서명 키는 빌드마다 달라질 수 있으므로 버전 업데이트 때 재설치가 필요할 수 있다. 안정 버전에는 별도 고정 서명 키를 설정한다.
 
 ## 3. 연결 및 사용
