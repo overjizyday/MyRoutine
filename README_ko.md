@@ -55,3 +55,5 @@ python -m unittest discover -s tests -v
 
 ## v0.2 개발판 — 앱에서 일정 관리
 v0.2 앱의 메인 화면에서 서버 주소와 인증 키를 저장한 후 `일정 관리 / 알림 추가`를 누른다. 제목, 내용, 날짜, 시간(KST), 반복을 입력한 다음 예약 추가 또는 지금 보내기를 선택한다. 목록은 서버와 공유하며 새로고침 및 취소를 지원한다. 취소 후 다시 등록하여 수정한다. POST 요청 결과가 불명확하면 중복 방지를 위해 재등록 전 목록을 확인한다. 신규 APK는 Actions의 MyRoutine-v0.2-debug artifact에서 빌드 성공 여부 확인 후 설치한다. 기존 debug APK와 서명 키가 다르면 삭제 후 재설치해야 하며 앱 주소/키를 다시 입력해야 한다(서버 DB 유지). v0.2 서버 API는 v0.1과 동일하다. 공부 집중 제한 기능은 ROADMAP.md의 후속 개발 범위이며 현재 구현되지 않았다.
+
+[v0.2 테스트용 APK ZIP 다운로드](https://github.com/overjizyday/MyRoutine/actions/runs/47293697240/artifacts/15820407533) (컴파일/lint 및 업로드 성공 확인, 실기기 미검증).
