@@ -1,4 +1,4 @@
-import concurrent.futures, json, tempfile, threading, time, unittest, urllib.request, urllib.error
+import concurrent.futures, json, socket, tempfile, threading, time, unittest, urllib.request, urllib.error
 from pathlib import Path
 from server.server import Store, Server, load_token, EXPIRY
 
@@ -49,6 +49,14 @@ class HTTPTests(unittest.TestCase):
         code,x=self.call('/api/schedules',{'title':'공부','body':'30분','due':int(time.time())});self.assertEqual(code,201);e=self.call('/api/pending')[1]['events'][0];self.assertEqual(e['title'],'공부');self.assertEqual(self.call('/api/ack',{'id':e['id']})[0],200);self.assertEqual(self.call('/api/pending')[1]['events'],[]);self.assertTrue(self.call('/api/status')[1]['deliveries'][0]['ack'])
     def test_bad_requests(self):
         self.assertEqual(self.call('/api/schedules',{'title':'x','due':'no'})[0],400);self.assertEqual(self.call('/api/ack',{'id':[]})[0],400);self.assertEqual(self.call('/api/cancel',{'id':'none'})[0],404)
+    def test_invalid_http_version_does_not_crash_handler(self):
+        with socket.create_connection(('127.0.0.1', self.server.server_port), timeout=5) as conn:
+            conn.sendall(b'GET / INVALID\r\n\r\n')
+            with conn.makefile('rb') as response:
+                body=response.read()
+            self.assertIn(b'400',body)
+            self.assertIn(b'Bad request version',body)
+        self.assertEqual(self.call('/api/health')[0],200)
     def test_page(self):
         with urllib.request.urlopen(self.base+'/') as r: self.assertIn(b'MyRoutine',r.read())
 
