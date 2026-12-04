@@ -44,7 +44,7 @@ public class BlockActivity extends Activity {
         label(root,"테마별 시간 블록 · KST",24);
         button(root,"뒤로").setOnClickListener(v->finish());
         current=label(root,"현재 시간 블록 확인 중",18);
-        label(root,"공부, 운동, 휴식 등의 시작 시간과 길이를 설정하세요. 아직 앱 제한은 적용하지 않습니다.",15);
+        label(root,"공부, 운동, 휴식 등의 시작 시간과 길이를 설정하세요. 집중 모드와 연결할 수 있습니다. 학기별 반복 시간표는 데스크탑 웹에서 관리하세요.",15);
         theme=field(root,"테마 (예: 공부)",40,false);title=field(root,"제목 (예: 수학)",100,false);
         date=button(root,"");time=button(root,"");
         date.setOnClickListener(v->new DatePickerDialog(this,(d,y,m,day)->{
