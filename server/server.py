@@ -124,7 +124,8 @@ def load_token(directory):
         with os.fdopen(fd,'w') as f: f.write(secrets.token_hex(32)+'\n')
     except FileExistsError: pass
     token=path.read_text().strip()
-    if len(token)<32: raise ValueError('token.txt must contain at least 32 characters')
+    if len(token)!=64 or any(c not in '0123456789abcdefABCDEF' for c in token):
+        raise ValueError('token.txt must contain exactly 64 hexadecimal characters')
     return token
 
 def main():
