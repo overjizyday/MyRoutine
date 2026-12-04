@@ -73,3 +73,5 @@
 - FocusOverlay: 홈/일반 비허용 앱에 허용 앱 바로가기 집중 홈, 직접 해제 버튼 제거 및 MyRoutine 집중 설정 이동, 전화/시스템 설정 유지. 전면 이벤트 연속 조회 시 경과 시간 만료 제거, 조회 공백/권한/통화/잠금/서버 연결 만료/블록 종료 안전 해제 유지. 앱 식별자 없이 현재 상태/마지막 해제 사유를 로컬 표시. 장시간 현상의 실제 원인은 미확정.
 - FocusActivity 별도 시험 제한 스위치 제거, 집중 활성화 시 두 권한 확인 및 자동 적용. 서버 v0.6.1에서 active에는 일반 시간 블록만 포함, active_classes 별도 반환; 웹 시간표 문구 및 테스트 수정. 기존 일정/DB 유지. 보안폴더 내부 제어 보장하지 않음.
 - APK/서버 모두 업데이트 필요. v0.6.1 versionCode 7. CI 및 실기기 확인 필요.
+
+- v0.6.1 CI 47315182178 (486b2a6ee97aa05110c8a20c8e567330bbbe14d8): Python 24/24(3.730초), JS 검사, Android compile/lint, APK 업로드 성공. https://github.com/overjizyday/MyRoutine/actions/runs/47315182178/artifacts/15829818285 . Android 후처리 진행 중 조회 시점. 실기기 미검증.
