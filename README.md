@@ -6,8 +6,8 @@
 - [개발 현황](DEVELOPMENT_STATUS.md)
 - [자동 테스트 결과](TEST_RESULTS.md)
 - [실기기 테스트 계획](DEVICE_TEST_PLAN.md)
-- [v0.5 테스트용 APK ZIP](https://github.com/overjizyday/MyRoutine/actions/runs/47298003794/artifacts/15823600223)
+- [v0.6 테스트용 APK ZIP](https://github.com/overjizyday/MyRoutine/actions/runs/47306093563/artifacts/15825673574)
 
 - [개발 로드맵](ROADMAP.md)
 
-v0.4 사용자 실기기 7/7 통과. v0.5 서버 테스트 20/20 및 APK/lint 성공, 오버레이 실기기 안전성 확인 필요.
+v0.5 사용자 실기기 10/10 통과. v0.6 서버 테스트 24/24, 웹 JS 구문 검사, APK/lint 성공. 학기 시간표와 오버레이 유지 실기기 확인 필요.
