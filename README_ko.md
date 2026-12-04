@@ -49,3 +49,6 @@ HTTP 앱 연결은 Tailscale IPv4 및 활성 VPN 조건을 확인하고 해당 V
 python -m unittest discover -s tests -v
 ```
 실기기 최초 검사: 즉시 알림, 1분 뒤 알림, 1분 반복 및 취소, 화면을 끈 후 수신, Wi-Fi/LTE 전환, Tailscale 연결 해제/복구, 앱 중지 후 재시작. 오류가 발생하면 인증 키를 가린 앱 상태/서버 로그를 기록한다.
+
+## 연결 실패 / Bad request version
+기본 Python 서버는 HTTP 전용이다. 앱과 브라우저에서 `http://100.x.x.x:8765`를 사용하고, HTTPS 자동 전환 여부를 확인한다. 잘못된 요청에서 `Handler.path` AttributeError가 발생하는 서버 버그는 수정했다. 공기계의 MyRoutine 세션만 Ctrl+C로 종료하고 `cd ~/MyRoutine && git pull --ff-only origin main` 후 기존 명령으로 재시작한다. 기존 인증 키와 DB는 유지된다. 연결 실패가 계속되면 앱의 전체 오류 문구와 브라우저 접속 결과를 기록한다(인증 키 제외).
