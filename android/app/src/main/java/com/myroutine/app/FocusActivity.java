@@ -15,7 +15,6 @@ public class FocusActivity extends Activity {
     private SharedPreferences prefs;
     private TextView state,apps,permissions;
     private EditText theme;
-    private Switch blocking;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){
         public void run(){render();handler.postDelayed(this,1000);}
@@ -31,9 +30,9 @@ public class FocusActivity extends Activity {
                 v.setPadding(b.left,b.top,b.right,b.bottom);return insets;
             });scroll.requestApplyInsets();
         }
-        label(root,"집중 모드 · v0.6",24);
+        label(root,"집중 모드 · v0.6.1",24);
         button(root,"뒤로").setOnClickListener(v->finish());
-        label(root,"시간 블록의 테마와 연결됩니다. 앱 제한을 직접 켜고 두 권한을 허용하면, 집중 중 허용하지 않은 일반 앱 위에 안내 화면을 표시합니다. 언제든 해제할 수 있습니다.",16);
+        label(root,"시간 블록의 테마와 연결됩니다. 학기 시간표와는 별개입니다. 집중 모드를 활성화하면 두 권한이 허용된 상태에서 앱 제한이 자동 적용됩니다. 해제는 이 화면에서 할 수 있습니다.",16);
         state=label(root,"",18);
         theme=new EditText(this);theme.setSingleLine(true);theme.setHint("시간 블록의 테마 (예: 공부)");
         theme.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
@@ -41,6 +40,9 @@ public class FocusActivity extends Activity {
         button(root,"설정 저장 및 집중 모드 활성화").setOnClickListener(v->{
             String value=theme.getText().toString().trim();
             if(value.isEmpty()){theme.setError("테마를 입력하세요");return;}
+            if(!FocusOverlay.usageGranted(this)||!Settings.canDrawOverlays(this)){
+                Toast.makeText(this,"먼저 아래 두 권한을 허용하세요.",Toast.LENGTH_LONG).show();return;
+            }
             prefs.edit().putString("theme",value).putBoolean("enabled",true)
                 .putLong("revision",prefs.getLong("revision",0)+1).putLong("deadline",0)
                 .putLong("end_at",0).putString("status","수신 서비스의 확인 대기").apply();
@@ -54,18 +56,10 @@ public class FocusActivity extends Activity {
         label(root,"허용 앱 (이 기기에만 저장)",20);
         apps=label(root,"",16);
         button(root,"허용 앱 선택").setOnClickListener(v->chooseApps());
-        label(root,"MyRoutine, 전화·긴급전화, 시스템 설정, 홈 화면, Tailscale은 제한 대상에서 제외합니다. 다른 필수 앱은 허용 목록에 추가하세요.",15);
+        label(root,"집중 홈에서 허용 앱을 바로 열 수 있습니다. MyRoutine 설정, 전화·긴급전화, 시스템 설정, Tailscale은 유지합니다. 필요한 다른 앱도 허용하세요.",15);
         permissions=label(root,"",15);
         button(root,"사용 정보 접근 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         button(root,"다른 앱 위에 표시 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
-        blocking=new Switch(this);blocking.setText("집중 시간에 앱 제한 적용 (시험 기능)");
-        blocking.setChecked(prefs.getBoolean("blocking",false));root.addView(blocking);
-        blocking.setOnCheckedChangeListener((view,checked)->{
-            if(checked&&(!FocusOverlay.usageGranted(this)||!Settings.canDrawOverlays(this))){
-                blocking.setChecked(false);Toast.makeText(this,"먼저 두 권한을 직접 허용하세요.",Toast.LENGTH_LONG).show();return;
-            }
-            prefs.edit().putBoolean("blocking",checked).apply();render();
-        });
         label(root,"사용 정보는 전면 앱 확인에만 사용하고 저장하거나 서버에 전송하지 않습니다. 운영체제에서 오버레이를 제한할 수 있으며 앱 전환 감지 지연이 있을 수 있습니다.",15);
     }
     private void openSettings(Intent i){
@@ -104,7 +98,7 @@ public class FocusActivity extends Activity {
         state.setText(text);
         apps.setText("선택된 허용 앱: "+prefs.getStringSet("allowed",Collections.emptySet()).size()+"개");
         boolean usage=FocusOverlay.usageGranted(this),overlay=Settings.canDrawOverlays(this);
-        permissions.setText("사용 정보 접근: "+(usage?"허용":"미허용")+"\n다른 앱 위에 표시: "+(overlay?"허용":"미허용")+"\n앱 제한: "+(prefs.getBoolean("blocking",false)&&usage&&overlay?"설정됨":"꺼짐 / 권한 필요"));
+        permissions.setText("사용 정보 접근: "+(usage?"허용":"미허용")+"\n다른 앱 위에 표시: "+(overlay?"허용":"미허용")+"\n앱 제한: "+(enabled&&usage&&overlay?"집중 시간 자동 적용":"꺼짐 / 권한 필요")+"\n현재 상태: "+prefs.getString("overlay_status","확인 대기")+"\n마지막 화면 해제 사유: "+prefs.getString("overlay_last_release","없음"));
     }
     @Override protected void onResume(){super.onResume();handler.removeCallbacks(refresh);handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
