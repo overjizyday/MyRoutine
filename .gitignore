@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.sqlite3*
+token.txt
+.gradle/
+**/build/
+local.properties
+*.jks
+*.keystore

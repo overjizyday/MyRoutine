@@ -1,0 +1,49 @@
+import concurrent.futures, json, tempfile, threading, time, unittest, urllib.request, urllib.error
+from pathlib import Path
+from server.server import Store, Server, load_token, EXPIRY
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.path=Path(self.tmp.name)/'db'; self.s=Store(self.path)
+    def tearDown(self): self.tmp.cleanup()
+    def test_one_time_and_ack(self):
+        self.s.add('테스트','한글',100); self.assertEqual(self.s.pending(99),[]); e=self.s.pending(100)[0]; self.assertEqual(e['body'],'한글');self.assertEqual(self.s.pending(101)[0]['id'],e['id']);self.assertTrue(self.s.acknowledge(e['id']));self.assertEqual(self.s.pending(102),[]);self.assertTrue(self.s.acknowledge(e['id']))
+    def test_recurring(self):
+        self.s.add('repeat','',100,60); a=self.s.pending(100)[0];self.s.acknowledge(a['id']);self.assertEqual(self.s.pending(159),[]);b=self.s.pending(160)[0];self.assertNotEqual(a['id'],b['id'])
+    def test_coalescing(self):
+        self.s.add('repeat','',100,60);e=self.s.pending(295);self.assertEqual([x['due'] for x in e],[280])
+    def test_expiry(self):
+        self.s.add('old','',100);self.assertEqual(self.s.pending(100+EXPIRY+1),[])
+    def test_cancel(self):
+        sid=self.s.add('cancel','',100,60);self.s.tick(100);self.s.cancel(sid);self.assertEqual(self.s.pending(200),[])
+    def test_persistence(self):
+        self.s.add('persist','',100);a=self.s.pending(100);self.assertEqual(Store(self.path).pending(100),a)
+    def test_parallel_ticks(self):
+        self.s.add('race','',100);with_pool=concurrent.futures.ThreadPoolExecutor(8)
+        with with_pool as pool: list(pool.map(self.s.tick,[100]*20))
+        self.assertEqual(len(self.s.pending(100)),1)
+    def test_validation(self):
+        for args in [('', '',100,0),('x','',True,0),('x','',100,1),('x','',100,True),('x','x'*1001,100,0)]:
+            with self.assertRaises(ValueError): self.s.add(*args)
+    def test_token_persistence(self):
+        d=Path(self.tmp.name);a=load_token(d);self.assertEqual(len(a),64);self.assertEqual(load_token(d),a)
+
+class HTTPTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.server=Server(('127.0.0.1',0),Store(Path(self.tmp.name)/'db'),'a'*64);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.base='http://127.0.0.1:'+str(self.server.server_port)
+    def tearDown(self): self.server.shutdown();self.server.server_close();self.thread.join();self.tmp.cleanup()
+    def call(self,path,data=None,auth=True):
+        headers={'Authorization':'Bearer '+'a'*64} if auth else {}; b=json.dumps(data).encode() if data is not None else None
+        req=urllib.request.Request(self.base+path,b,headers)
+        try:
+            with urllib.request.urlopen(req,timeout=5) as r: return r.status,json.loads(r.read())
+        except urllib.error.HTTPError as e: return e.code,json.loads(e.read())
+    def test_auth(self): self.assertEqual(self.call('/api/status',auth=False)[0],401);self.assertEqual(self.call('/api/health')[0],200)
+    def test_http_flow(self):
+        code,x=self.call('/api/schedules',{'title':'공부','body':'30분','due':int(time.time())});self.assertEqual(code,201);e=self.call('/api/pending')[1]['events'][0];self.assertEqual(e['title'],'공부');self.assertEqual(self.call('/api/ack',{'id':e['id']})[0],200);self.assertEqual(self.call('/api/pending')[1]['events'],[]);self.assertTrue(self.call('/api/status')[1]['deliveries'][0]['ack'])
+    def test_bad_requests(self):
+        self.assertEqual(self.call('/api/schedules',{'title':'x','due':'no'})[0],400);self.assertEqual(self.call('/api/ack',{'id':[]})[0],400);self.assertEqual(self.call('/api/cancel',{'id':'none'})[0],404)
+    def test_page(self):
+        with urllib.request.urlopen(self.base+'/') as r: self.assertIn(b'MyRoutine',r.read())
+
+if __name__=='__main__':unittest.main()

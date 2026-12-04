@@ -1,0 +1,145 @@
+"""MyRoutine v0.1: single-user, single receiving device, Python 3.10+."""
+import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+KST = timezone(timedelta(hours=9))
+EXPIRY = 3600  # do not deliver reminders more than one hour late
+HTML = Path(__file__).with_name('index.html')
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        with self.db() as db:
+            db.executescript('''PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                body TEXT NOT NULL, next_at INTEGER NOT NULL, period INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL,
+                title TEXT NOT NULL, body TEXT NOT NULL, due INTEGER NOT NULL, ack INTEGER,
+                UNIQUE(schedule_id,due));''')
+    @contextmanager
+    def db(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            with db: yield db
+        finally: db.close()
+    def add(self, title, body, due, period=0):
+        if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
+        if not isinstance(body,str) or len(body)>1000: raise ValueError('내용은 최대 1000자')
+        if type(due) is not int or not 0<=due<=4102444800: raise ValueError('잘못된 시간')
+        if type(period) is not int or not (period==0 or 60<=period<=604800): raise ValueError('반복은 60~604800초')
+        sid=uuid.uuid4().hex
+        with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
+        return sid
+    def tick(self, now=None):
+        now=int(time.time()) if now is None else now
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for s in db.execute('SELECT * FROM schedules WHERE active=1 AND next_at<=?',(now,)).fetchall():
+                due=s['next_at']; p=s['period']
+                if p: due += ((now-due)//p)*p  # coalesce missed recurring events
+                if now-due<=EXPIRY:
+                    eid=hashlib.sha256(f"{s['id']}:{due}".encode()).hexdigest()
+                    db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,s['id'],s['title'],s['body'],due))
+                db.execute('UPDATE schedules SET next_at=?,active=? WHERE id=?',(due+p if p else due,int(bool(p)),s['id']))
+            db.execute('DELETE FROM deliveries WHERE due<?',(now-7*86400,))
+    def pending(self, now=None):
+        now=int(time.time()) if now is None else now
+        self.tick(now)
+        with self.db() as db:
+            return [dict(r) for r in db.execute('SELECT id,title,body,due FROM deliveries WHERE ack IS NULL AND due BETWEEN ? AND ? ORDER BY due,id LIMIT 50',(now-EXPIRY,now))]
+    def acknowledge(self, eid):
+        with self.db() as db:
+            return db.execute('UPDATE deliveries SET ack=COALESCE(ack,?) WHERE id=?',(int(time.time()),eid)).rowcount>0
+    def cancel(self,sid):
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            changed=db.execute('UPDATE schedules SET active=0 WHERE id=?',(sid,)).rowcount
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',(sid,))
+            return changed>0
+    def status(self):
+        with self.db() as db:
+            return {'schedules':[dict(r) for r in db.execute('SELECT * FROM schedules ORDER BY active DESC,next_at DESC LIMIT 200')],
+                'deliveries':[dict(r) for r in db.execute('SELECT * FROM deliveries ORDER BY due DESC LIMIT 50')]}
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup(); self.connection.settimeout(10)
+    def respond(self, status, data, content_type='application/json; charset=utf-8'):
+        body=json.dumps(data,ensure_ascii=False).encode() if not isinstance(data,bytes) else data
+        self.send_response(status); self.send_header('Content-Type',content_type); self.send_header('Content-Length',str(len(body)))
+        self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','no-referrer'); self.send_header('X-Frame-Options','DENY')
+        self.end_headers(); self.wfile.write(body)
+    def authorized(self):
+        # Compare bytes to tolerate arbitrary HTTP header input.
+        return hmac.compare_digest(self.headers.get('Authorization','').encode('utf-8'),('Bearer '+self.server.token).encode())
+    def do_GET(self): self.route('GET')
+    def do_POST(self): self.route('POST')
+    def route(self, method):
+        path=urlsplit(self.path).path
+        if method=='GET' and path=='/':
+            return self.respond(200,HTML.read_bytes(),'text/html; charset=utf-8')
+        if not self.authorized(): return self.respond(401,{'error':'인증 실패'})
+        s=self.server.store
+        try:
+            if method=='GET':
+                if path=='/api/pending': return self.respond(200,{'events':s.pending()})
+                if path=='/api/status': s.tick(); return self.respond(200,s.status())
+                if path=='/api/health': return self.respond(200,{'version':'0.1','time':int(time.time())})
+            if method=='POST':
+                n=int(self.headers.get('Content-Length','0'))
+                if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
+                data=json.loads(self.rfile.read(n))
+                if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/schedules':
+                    sid=s.add(data.get('title'),data.get('body',''),data.get('due'),data.get('period',0)); s.tick()
+                    return self.respond(201,{'id':sid})
+                if path=='/api/cancel':
+                    if not isinstance(data.get('id'),str): raise ValueError('id 필요')
+                    ok=s.cancel(data['id']); return self.respond(200 if ok else 404,{'ok':ok})
+                if path=='/api/ack':
+                    if not isinstance(data.get('id'),str): raise ValueError('id 필요')
+                    ok=s.acknowledge(data['id']); return self.respond(200 if ok else 404,{'ok':ok})
+            return self.respond(404,{'error':'없는 경로'})
+        except (ValueError,TypeError,OverflowError,UnicodeError) as e: return self.respond(400,{'error':str(e)})
+        except sqlite3.Error: return self.respond(503,{'error':'DB 오류; 재시도 필요'})
+    def log_message(self,fmt,*args):
+        # Don't log bearer keys or request bodies.
+        if self.path not in ('/api/pending','/api/ack'): super().log_message(fmt,*args)
+
+class Server(ThreadingHTTPServer):
+    daemon_threads=True
+    def __init__(self,addr,store,token):
+        super().__init__(addr,Handler); self.store=store; self.token=token
+
+def load_token(directory):
+    path=directory/'token.txt'
+    try:
+        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,'w') as f: f.write(secrets.token_hex(32)+'\n')
+    except FileExistsError: pass
+    token=path.read_text().strip()
+    if len(token)<32: raise ValueError('token.txt must contain at least 32 characters')
+    return token
+
+def main():
+    p=argparse.ArgumentParser(); p.add_argument('--host',default='127.0.0.1'); p.add_argument('--port',type=int,default=8765); p.add_argument('--data',type=Path,default=Path.home()/'.myroutine'); args=p.parse_args()
+    args.data.mkdir(parents=True,exist_ok=True,mode=0o700)
+    store=Store(args.data/'routine.sqlite3'); token=load_token(args.data)
+    server=Server((args.host,args.port),store,token); stop=threading.Event()
+    def scheduler():
+        while not stop.is_set():
+            try: store.tick()
+            except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
+            stop.wait(2)
+    threading.Thread(target=scheduler,daemon=True).start()
+    print(f'MyRoutine v0.1 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass
+    finally: stop.set(); server.server_close()
+if __name__=='__main__': main()
