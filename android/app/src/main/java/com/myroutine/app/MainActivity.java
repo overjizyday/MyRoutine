@@ -6,7 +6,7 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.*;
 import android.text.InputType;
-import android.view.View;
+import android.view.WindowInsets;
 import android.widget.*;
 
 public class MainActivity extends Activity {
@@ -16,6 +16,14 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("config",MODE_PRIVATE);
         ReminderService.channels(this);
         ScrollView scroll=new ScrollView(this);LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);int pad=(int)(20*getResources().getDisplayMetrics().density);layout.setPadding(pad,pad,pad,pad);scroll.addView(layout);setContentView(scroll);
+        if(Build.VERSION.SDK_INT>=35){
+            scroll.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+                return insets;
+            });
+            scroll.requestApplyInsets();
+        }
         TextView title=new TextView(this);title.setText("MyRoutine v0.1");title.setTextSize(28);layout.addView(title);
         TextView desc=new TextView(this);desc.setText("Tailscale 개인 알림 수신기\n공기계 서버 주소와 인증 키를 입력하세요.");layout.addView(desc);
         address=new EditText(this);address.setSingleLine(true);address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);address.setHint("http://100.x.x.x:8765");address.setText(prefs.getString("address",""));layout.addView(address);
