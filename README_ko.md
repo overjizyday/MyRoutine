@@ -52,3 +52,6 @@ python -m unittest discover -s tests -v
 
 ## 연결 실패 / Bad request version
 기본 Python 서버는 HTTP 전용이다. 앱과 브라우저에서 `http://100.x.x.x:8765`를 사용하고, HTTPS 자동 전환 여부를 확인한다. 잘못된 요청에서 `Handler.path` AttributeError가 발생하는 서버 버그는 수정했다. 공기계의 MyRoutine 세션만 Ctrl+C로 종료하고 `cd ~/MyRoutine && git pull --ff-only origin main` 후 기존 명령으로 재시작한다. 기존 인증 키와 DB는 유지된다. 연결 실패가 계속되면 앱의 전체 오류 문구와 브라우저 접속 결과를 기록한다(인증 키 제외).
+
+## v0.2 개발판 — 앱에서 일정 관리
+v0.2 앱의 메인 화면에서 서버 주소와 인증 키를 저장한 후 `일정 관리 / 알림 추가`를 누른다. 제목, 내용, 날짜, 시간(KST), 반복을 입력한 다음 예약 추가 또는 지금 보내기를 선택한다. 목록은 서버와 공유하며 새로고침 및 취소를 지원한다. 취소 후 다시 등록하여 수정한다. POST 요청 결과가 불명확하면 중복 방지를 위해 재등록 전 목록을 확인한다. 신규 APK는 Actions의 MyRoutine-v0.2-debug artifact에서 빌드 성공 여부 확인 후 설치한다. 기존 debug APK와 서명 키가 다르면 삭제 후 재설치해야 하며 앱 주소/키를 다시 입력해야 한다(서버 DB 유지). v0.2 서버 API는 v0.1과 동일하다. 공부 집중 제한 기능은 ROADMAP.md의 후속 개발 범위이며 현재 구현되지 않았다.
