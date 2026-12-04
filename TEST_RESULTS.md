@@ -10,3 +10,11 @@
 ## 2차 (2026-12-04)
 - 최초 CI 47290275739: Python 13/13 통과. SDK 설치 실패로 APK/lint 미실행.
 - 이전 로컬 수정안 Python 14/14 통과. 원격에 인증 검증 및 회귀 테스트, Android 권한/화면 여백 수정 반영. 최신 CI 결과 별도 확인 필요.
+
+## 3차 CI 실측 (2026-12-04)
+- [실행 47291037773](https://github.com/overjizyday/MyRoutine/actions/runs/47291037773), SHA 2796b48becc7d3b2f86412c2b01b62598ddb5962.
+- Python 14개 테스트 통과 (2.169초).
+- Android SDK 설치, Gradle 설정, assembleDebug, lintDebug 모두 성공 (빌드 로그 BUILD SUCCESSFUL in 36s).
+- [APK artifact](https://github.com/overjizyday/MyRoutine/actions/runs/47291037773/artifacts/15818728918) 업로드 확인. 디버그 서명, ZIP 15003바이트. 실제 설치 및 실행 미검증.
+- Actions Node.js 20 폐기 경고는 빌드 실패 원인이 아니며 추후 워크플로 유지보수 대상.
+- 실기기 검증은 DEVICE_TEST_PLAN.md 참조. 현재 모두 미실행.
