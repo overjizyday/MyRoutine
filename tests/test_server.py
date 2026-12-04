@@ -28,6 +28,12 @@ class StoreTests(unittest.TestCase):
     def test_token_persistence(self):
         d=Path(self.tmp.name);a=load_token(d);self.assertEqual(len(a),64);self.assertEqual(load_token(d),a)
 
+    def test_invalid_existing_token(self):
+        d=Path(self.tmp.name)
+        for invalid in ('a'*32, 'z'*64, 'a'*65):
+            (d/'token.txt').write_text(invalid)
+            with self.assertRaises(ValueError): load_token(d)
+
 class HTTPTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.server=Server(('127.0.0.1',0),Store(Path(self.tmp.name)/'db'),'a'*64);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.base='http://127.0.0.1:'+str(self.server.server_port)
