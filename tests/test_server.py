@@ -68,9 +68,11 @@ class StoreTests(unittest.TestCase):
         at=lambda y,m,d,h,mi: int(datetime(y,m,d,h,mi,tzinfo=KST).timestamp())
         cid=self.s.save_class('재료','공부','2026-09-01','2026-12-21',10,630,705,2)
         for t in [at(2026,9,1,10,30),at(2026,9,3,11,44),at(2026,12,17,10,30)]:
-            self.assertEqual(self.s.blocks(t)['active']['id'],'class:'+cid)
+            self.assertEqual(self.s.blocks(t)['active_classes'][0]['id'],'class:'+cid)
+            self.assertIsNone(self.s.blocks(t)['active'])
         for t in [at(2026,8,27,10,30),at(2026,9,1,10,29),at(2026,9,1,11,45),at(2026,9,2,10,30),at(2026,12,22,10,30)]:
             self.assertIsNone(self.s.blocks(t)['active'])
+            self.assertEqual(self.s.blocks(t)['active_classes'],[])
     def test_timetable_priority_and_persistence(self):
         from datetime import datetime
         from server.server import KST
@@ -78,12 +80,15 @@ class StoreTests(unittest.TestCase):
         cid=self.s.save_class('재료','공부','2026-09-01','2026-12-21',10,630,705,1)
         bid=self.s.save_block('약속','친구',t,3600,'once',9)
         self.assertEqual(self.s.blocks(t)['active']['id'],bid)
+        self.assertEqual(self.s.blocks(t)['active_classes'][0]['id'],'class:'+cid)
         self.s.delete_block(bid)
-        self.assertEqual(Store(self.path).blocks(t)['active']['id'],'class:'+cid)
+        self.assertIsNone(Store(self.path).blocks(t)['active'])
+        self.assertEqual(Store(self.path).blocks(t)['active_classes'][0]['id'],'class:'+cid)
         self.assertEqual(self.s.save_class('수정','공부','2026-09-01','2026-12-21',10,630,705,2,cid),cid)
         self.assertEqual(self.s.classes()[0]['title'],'수정')
         self.assertTrue(self.s.delete_class(cid))
         self.assertIsNone(self.s.blocks(t)['active'])
+        self.assertEqual(self.s.blocks(t)['active_classes'],[])
     def test_timetable_validation(self):
         base=['재료','공부','2026-09-01','2026-12-21',10,630,705,1]
         for idx,v in [(2,'bad'),(3,'2026-08-01'),(4,0),(4,128),(4,True),(5,705),(6,1441),(7,10)]:
