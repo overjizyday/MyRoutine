@@ -22,3 +22,9 @@
 ## 3차 실기기 오류 수정 (2026-12-04)
 - 공기계 Python 3.13에서 잘못된 HTTP 요청의 로그 처리 중 Handler.path 미생성으로 AttributeError 발생. getattr로 수정, 원시 소켓 회귀 테스트 추가. 실제 재연결과 최신 CI 결과 확인 필요.
 - HTTPS를 HTTP 전용 8765 포트에 입력한 경우에도 유사 로그가 발생할 수 있음(원인 미확정). 앱/브라우저에는 http://공기계_Tailscale_IP:8765 사용. APK 변경 없음.
+
+## v0.2 일정 관리 (2026-12-04)
+- 사용자 실기기 보고: MyRoutine 수신 중 / 연결 정상 확인. 실제 즉시·예약 알림 표시 및 ACK 미확인.
+- v0.1 HTTP 오류 수정 CI 47293147705 성공. 서버 15/15 통과.
+- v0.2 Android 네이티브 ScheduleActivity 추가: 예약, 즉시, 반복, 조회, 취소. 기존 API 재사용, 한국 표준시. Android versionCode 2/versionName 0.2. 새 CI 검증 필요.
+- ROADMAP.md에 테마별 시간 블록, 공부 집중 모드, 허용 앱 제한 및 안전 해제 우선순위 추가. 집중 모드 구현 전.
