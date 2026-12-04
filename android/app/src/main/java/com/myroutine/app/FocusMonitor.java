@@ -6,13 +6,14 @@ import android.os.*;
 import org.json.*;
 import java.util.concurrent.*;
 
-/** Focus preview only. No usage monitoring or overlay is performed in v0.4. */
+/** Focus schedule monitor and optional local overlay. */
 final class FocusMonitor {
     static final String PREFS="focus", CHANNEL="routine-focus";
     private final Context context;
     private final SharedPreferences settings,config;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final FocusOverlay overlay;
     private boolean closed,busy;
     private long nextPoll, endAt, leaseAt, appliedRevision=-1;
     private String activeKey="";
@@ -21,6 +22,7 @@ final class FocusMonitor {
     FocusMonitor(Context c){
         context=c;settings=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
         config=c.getSharedPreferences("config",Context.MODE_PRIVATE);
+        overlay=new FocusOverlay(c,this::disable);
         c.getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel(CHANNEL,"집중 모드 시작 및 종료",NotificationManager.IMPORTANCE_DEFAULT));
         publish("집중 모드 대기",0);
@@ -40,7 +42,7 @@ final class FocusMonitor {
         catch(SecurityException ignored){}
     }
     private void clear(String message,boolean notify){
-        boolean wasActive=!activeKey.isEmpty();activeKey="";endAt=0;leaseAt=0;publish(message,0);
+        overlay.reset();boolean wasActive=!activeKey.isEmpty();activeKey="";endAt=0;leaseAt=0;publish(message,0);
         if(wasActive&&notify)announce("집중 모드 종료",message);
     }
     void disable(){
@@ -61,6 +63,7 @@ final class FocusMonitor {
             }
             if(!busy&&now>=nextPoll){nextPoll=now+10000;poll(revision);}
         }
+        overlay.tick(endAt,leaseAt);
         main.postDelayed(loop,1000);
     }
     private void poll(long revision){
@@ -87,7 +90,7 @@ final class FocusMonitor {
                 if(SystemClock.elapsedRealtime()>=Math.min(endAt,leaseAt)){clear("시간 블록 종료",false);return;}
                 String title=block.optString("theme")+" · "+block.optString("title");
                 publish("집중 중: "+title,Math.min(endAt,leaseAt));
-                if(changed)announce("집중 모드 시작",title+" · v0.4는 제한 예고만 표시");
+                if(changed)announce("집중 모드 시작",title+" · 앱 제한은 설정 및 권한에 따라 적용");
             });
         });
     }
