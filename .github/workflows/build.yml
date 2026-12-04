@@ -46,6 +46,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Test local alarm recurrence
+        shell: bash
+        run: |
+          mkdir -p /tmp/wake-tests
+          javac -d /tmp/wake-tests android/app/src/main/java/com/myroutine/app/WakeTime.java android/tests/WakeTimeTest.java
+          java -cp /tmp/wake-tests com.myroutine.app.WakeTimeTest
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
         working-directory: android
       - name: Name APK by app version
