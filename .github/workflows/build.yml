@@ -18,6 +18,15 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -v
+      - name: Check browser script syntax
+        run: |
+          python - <<'PY'
+          import pathlib, re, subprocess
+          for path in pathlib.Path('server').glob('*.html'):
+              for script in re.findall(r'<script>(.*?)</script>', path.read_text(), re.S):
+                  subprocess.run(['node','--check'],input=script,text=True,check=True)
+              print('JS syntax OK:', path)
+          PY
   android:
     runs-on: ubuntu-24.04
     steps:
