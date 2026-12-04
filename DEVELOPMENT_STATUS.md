@@ -28,3 +28,5 @@
 - v0.1 HTTP 오류 수정 CI 47293147705 성공. 서버 15/15 통과.
 - v0.2 Android 네이티브 ScheduleActivity 추가: 예약, 즉시, 반복, 조회, 취소. 기존 API 재사용, 한국 표준시. Android versionCode 2/versionName 0.2. 새 CI 검증 필요.
 - ROADMAP.md에 테마별 시간 블록, 공부 집중 모드, 허용 앱 제한 및 안전 해제 우선순위 추가. 집중 모드 구현 전.
+
+- v0.2 CI 47293697240: 서버 15/15 통과, assembleDebug/lintDebug 및 artifact 업로드 단계 성공. APK https://github.com/overjizyday/MyRoutine/actions/runs/47293697240/artifacts/15820407533 (후처리 진행 중 조회 시점). 실기기 검증 전.
