@@ -48,3 +48,5 @@
 - v0.4 versionCode 4, 버전별 APK 자동 이름 유지. CI 및 실기기 확인 필요.
 
 - v0.4 CI run 47297025418 (6ea6cbd16d884489c5341d72f56d6b0026ca8ace): Python 서버 회귀 테스트 20/20 통과(3.200초). Android 빌드 및 업로드 결과 별도 확인 필요. 실기기 테스트 F01~F07은 DEVICE_TEST_PLAN.md에 기록.
+
+- v0.4 assembleDebug/lintDebug, APK 이름 변경 및 artifact 업로드 성공. https://github.com/overjizyday/MyRoutine/actions/runs/47297025418/artifacts/15822996754 . CI 후처리 진행 중 조회 시점. 집중 예고 모드 실기기 검증 필요.
