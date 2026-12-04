@@ -31,7 +31,7 @@ public class FocusActivity extends Activity {
                 v.setPadding(b.left,b.top,b.right,b.bottom);return insets;
             });scroll.requestApplyInsets();
         }
-        label(root,"집중 모드 · v0.5",24);
+        label(root,"집중 모드 · v0.6",24);
         button(root,"뒤로").setOnClickListener(v->finish());
         label(root,"시간 블록의 테마와 연결됩니다. 앱 제한을 직접 켜고 두 권한을 허용하면, 집중 중 허용하지 않은 일반 앱 위에 안내 화면을 표시합니다. 언제든 해제할 수 있습니다.",16);
         state=label(root,"",18);
