@@ -1,0 +1,100 @@
+package com.myroutine.app;
+
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import org.json.*;
+import java.util.concurrent.*;
+
+/** Focus preview only. No usage monitoring or overlay is performed in v0.4. */
+final class FocusMonitor {
+    static final String PREFS="focus", CHANNEL="routine-focus";
+    private final Context context;
+    private final SharedPreferences settings,config;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private boolean closed,busy;
+    private long nextPoll, endAt, leaseAt, appliedRevision=-1;
+    private String activeKey="";
+    private final Runnable loop=this::tick;
+
+    FocusMonitor(Context c){
+        context=c;settings=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
+        config=c.getSharedPreferences("config",Context.MODE_PRIVATE);
+        c.getSystemService(NotificationManager.class).createNotificationChannel(
+            new NotificationChannel(CHANNEL,"집중 모드 시작 및 종료",NotificationManager.IMPORTANCE_DEFAULT));
+        publish("집중 모드 대기",0);
+    }
+    void start(){main.post(loop);}
+    private void publish(String status,long deadline){
+        settings.edit().putString("status",status).putLong("deadline",deadline).apply();
+    }
+    private void announce(String title,String body){
+        NotificationManager nm=context.getSystemService(NotificationManager.class);
+        if(!nm.areNotificationsEnabled())return;
+        PendingIntent open=PendingIntent.getActivity(context,41,new Intent(context,FocusActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop=PendingIntent.getService(context,42,new Intent(context,ReminderService.class).setAction("STOP_FOCUS"),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        try{nm.notify(41,new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_bell)
+            .setContentTitle(title).setContentText(body).setContentIntent(open).setAutoCancel(true)
+            .addAction(new Notification.Action.Builder(null,"집중 모드 끄기",stop).build()).build());}
+        catch(SecurityException ignored){}
+    }
+    private void clear(String message,boolean notify){
+        boolean wasActive=!activeKey.isEmpty();activeKey="";endAt=0;leaseAt=0;publish(message,0);
+        if(wasActive&&notify)announce("집중 모드 종료",message);
+    }
+    void disable(){
+        settings.edit().putBoolean("enabled",false).putLong("revision",settings.getLong("revision",0)+1).apply();
+        clear("집중 모드 꺼짐",false);
+        context.getSystemService(NotificationManager.class).cancel(41);
+    }
+    private void tick(){
+        if(closed)return;
+        long now=SystemClock.elapsedRealtime(),revision=settings.getLong("revision",0);
+        if(revision!=appliedRevision){appliedRevision=revision;clear("설정 변경 · 확인 중",false);nextPoll=0;}
+        if(!settings.getBoolean("enabled",false)){
+            if(!activeKey.isEmpty()||settings.getLong("deadline",0)!=0)clear("집중 모드 꺼짐",false);
+            else publish("집중 모드 꺼짐",0);
+        }else{
+            if(!activeKey.isEmpty()&&now>=Math.min(endAt,leaseAt)){
+                clear(now>=endAt?"시간 블록 종료":"연결 확인 만료 · 집중 모드 해제",true);
+            }
+            if(!busy&&now>=nextPoll){nextPoll=now+10000;poll(revision);}
+        }
+        main.postDelayed(loop,1000);
+    }
+    private void poll(long revision){
+        busy=true;
+        String base=config.getString("address",""),token=config.getString("token",""),theme=settings.getString("theme","공부");
+        worker.execute(()->{
+            JSONObject result=null;
+            try{result=Api.request(context,base,token,"/api/blocks",null);}catch(Exception ignored){}
+            JSONObject response=result;long received=SystemClock.elapsedRealtime();
+            main.post(()->{
+                busy=false;
+                if(closed||!settings.getBoolean("enabled",false)||revision!=settings.getLong("revision",0)
+                    ||!base.equals(config.getString("address",""))||!token.equals(config.getString("token","")))return;
+                if(response==null){clear("서버 연결 실패 · 집중 모드 해제",true);return;}
+                JSONObject block=response.optJSONObject("active");
+                if(block==null||!theme.equals(block.optString("theme"))){clear("선택한 테마 시간 대기 중",true);return;}
+                long serverTime=response.optLong("server_time",0),finish=block.optLong("occurrence_end",0);
+                long remaining=finish-serverTime;
+                if(serverTime<=0||remaining<=0||remaining>86400){clear("시간 정보 오류 · 집중 모드 해제",true);return;}
+                String key=block.optString("id")+":"+block.optLong("occurrence_start");
+                boolean changed=!key.equals(activeKey);
+                if(changed&&!activeKey.isEmpty())clear("이전 시간 블록 종료",true);
+                activeKey=key;endAt=received+remaining*1000;leaseAt=received+25000;
+                if(SystemClock.elapsedRealtime()>=Math.min(endAt,leaseAt)){clear("시간 블록 종료",false);return;}
+                String title=block.optString("theme")+" · "+block.optString("title");
+                publish("집중 중: "+title,Math.min(endAt,leaseAt));
+                // Actual end is shown separately from the short freshness lease.
+                settings.edit().putLong("end_at",endAt).apply();
+                if(changed)announce("집중 모드 시작",title+" · v0.4는 제한 예고만 표시");
+            });
+        });
+    }
+    void close(){
+        closed=true;main.removeCallbacks(loop);worker.shutdownNow();clear("수신 서비스 중지 · 집중 모드 해제",false);
+        context.getSystemService(NotificationManager.class).cancel(41);
+    }
+}
