@@ -62,6 +62,34 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.s.save_block(*args)
         self.assertIsNone(self.s.save_block('x','x',100,60,'once',0,'missing'))
 
+    def test_timetable_semester_weekdays_and_boundaries(self):
+        from datetime import datetime
+        from server.server import KST
+        at=lambda y,m,d,h,mi: int(datetime(y,m,d,h,mi,tzinfo=KST).timestamp())
+        cid=self.s.save_class('재료','공부','2026-09-01','2026-12-21',10,630,705,2)
+        for t in [at(2026,9,1,10,30),at(2026,9,3,11,44),at(2026,12,17,10,30)]:
+            self.assertEqual(self.s.blocks(t)['active']['id'],'class:'+cid)
+        for t in [at(2026,8,27,10,30),at(2026,9,1,10,29),at(2026,9,1,11,45),at(2026,9,2,10,30),at(2026,12,22,10,30)]:
+            self.assertIsNone(self.s.blocks(t)['active'])
+    def test_timetable_priority_and_persistence(self):
+        from datetime import datetime
+        from server.server import KST
+        t=int(datetime(2026,9,1,10,30,tzinfo=KST).timestamp())
+        cid=self.s.save_class('재료','공부','2026-09-01','2026-12-21',10,630,705,1)
+        bid=self.s.save_block('약속','친구',t,3600,'once',9)
+        self.assertEqual(self.s.blocks(t)['active']['id'],bid)
+        self.s.delete_block(bid)
+        self.assertEqual(Store(self.path).blocks(t)['active']['id'],'class:'+cid)
+        self.assertEqual(self.s.save_class('수정','공부','2026-09-01','2026-12-21',10,630,705,2,cid),cid)
+        self.assertEqual(self.s.classes()[0]['title'],'수정')
+        self.assertTrue(self.s.delete_class(cid))
+        self.assertIsNone(self.s.blocks(t)['active'])
+    def test_timetable_validation(self):
+        base=['재료','공부','2026-09-01','2026-12-21',10,630,705,1]
+        for idx,v in [(2,'bad'),(3,'2026-08-01'),(4,0),(4,128),(4,True),(5,705),(6,1441),(7,10)]:
+            args=base.copy();args[idx]=v
+            with self.assertRaises(ValueError): self.s.save_class(*args)
+
 class HTTPTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.server=Server(('127.0.0.1',0),Store(Path(self.tmp.name)/'db'),'a'*64);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.base='http://127.0.0.1:'+str(self.server.server_port)
@@ -97,6 +125,18 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.call('/api/blocks')[1]['blocks'][0]['title'],'영어')
         self.assertEqual(self.call('/api/blocks/delete',{'id':bid})[0],200)
         self.assertIsNone(self.call('/api/blocks')[1]['active'])
+    def test_timetable_http(self):
+        d={'title':'재료','theme':'공부','first_date':'2026-09-01','last_date':'2026-12-21','days':10,'start_min':630,'end_min':705,'priority':1}
+        self.assertEqual(self.call('/api/timetable',auth=False)[0],401)
+        status,result=self.call('/api/timetable',d)
+        self.assertEqual(status,201)
+        cid=result['id'];d.update(id=cid,title='수정')
+        self.assertEqual(self.call('/api/timetable',d)[0],200)
+        self.assertEqual(self.call('/api/timetable')[1]['classes'][0]['title'],'수정')
+        self.assertEqual(self.call('/api/timetable/delete',{'id':cid})[0],200)
+        self.assertEqual(self.call('/api/timetable')[1]['classes'],[])
+        with urllib.request.urlopen(self.base+'/timetable') as response:
+            self.assertIn(b'MyRoutine',response.read())
     def test_page(self):
         with urllib.request.urlopen(self.base+'/') as r: self.assertIn(b'MyRoutine',r.read())
 
