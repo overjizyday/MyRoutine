@@ -18,3 +18,8 @@
 - [APK artifact](https://github.com/overjizyday/MyRoutine/actions/runs/47291037773/artifacts/15818728918) 업로드 확인. 디버그 서명, ZIP 15003바이트. 실제 설치 및 실행 미검증.
 - Actions Node.js 20 폐기 경고는 빌드 실패 원인이 아니며 추후 워크플로 유지보수 대상.
 - 실기기 검증은 DEVICE_TEST_PLAN.md 참조. 현재 모두 미실행.
+
+## v0.1 실기기 오류 수정 및 연결
+- CI run 47293147705 성공: 서버 15/15 (malformed HTTP 회귀 포함), Android 빌드/lint 성공.
+- 사용자 보고: 본폰 상시 알림 'MyRoutine 수신 중 / 연결 정상'. 서버 통신 및 인증 성공에 해당. 실제 알림과 ACK는 미확인.
+- v0.2 일정 관리 화면 구현, 빌드 및 실기기 검증 대기.
