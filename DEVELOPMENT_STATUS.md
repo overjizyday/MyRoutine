@@ -38,3 +38,5 @@
 - 사용자 요청: 열품타식 다른 앱 위에 표시 방식의 집중 모드 선호. ROADMAP에 반영. 권한/오버레이 실제 구현은 후속 단계. v0.3은 시간 블록만 관리하고 앱 제한이나 블록 시작/종료 알림은 아직 하지 않음.
 
 - v0.3 CI 47295556714 (SHA 6533037e1e51631e94ecfd7e98ac3ccc5a8fd790): 서버 테스트 20/20 통과(3.283초). Android 빌드와 APK 이름/업로드는 별도 확인 필요.
+
+- v0.3 assembleDebug/lintDebug, APK 이름 변경 및 artifact 업로드 단계 모두 성공. https://github.com/overjizyday/MyRoutine/actions/runs/47295556714/artifacts/15821769433 . 후처리 진행 중 조회 시점. 시간 블록 실기기 검증 필요.
