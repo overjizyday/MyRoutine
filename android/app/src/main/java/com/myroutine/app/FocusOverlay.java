@@ -58,7 +58,7 @@ final class FocusOverlay {
     }
     private boolean updateForeground(){
         long now=System.currentTimeMillis();
-        if(lastQuery==0||now<lastQuery||now-lastQuery>15000){foreground="";lastEvent=0;lastQuery=now-5000;}
+        if(lastQuery==0||now<lastQuery||now-lastQuery>15000){hide();foreground="";lastEvent=0;lastQuery=now-5000;}
         UsageStatsManager usage=context.getSystemService(UsageStatsManager.class);
         if(usage==null)return false;
         UsageEvents events=usage.queryEvents(Math.max(0,lastQuery-1000),now+1);
@@ -72,8 +72,10 @@ final class FocusOverlay {
             if(type==UsageEvents.Event.MOVE_TO_FOREGROUND){foreground=pkg==null?"":pkg;lastEvent=t;}
             else if(type==UsageEvents.Event.MOVE_TO_BACKGROUND&&Objects.equals(pkg,foreground)){foreground="";lastEvent=t;}
         }
-        // Unknown or stale foreground evidence is never used to cover a screen.
-        return !foreground.isEmpty()&&now-lastEvent<=120000;
+        // A displayed overlay may remain while continuous successful event queries
+        // show no app transition. A new overlay still requires recent evidence.
+        // Screen lock, calls, permission changes and query gaps clear that state.
+        return !foreground.isEmpty()&&(now-lastEvent<=120000||(panel!=null&&foreground.equals(shown)));
     }
     void tick(long end,long lease){
         long now=SystemClock.elapsedRealtime();
@@ -108,7 +110,7 @@ final class FocusOverlay {
         remaining=new TextView(context);remaining.setTextSize(22);remaining.setTextColor(Color.WHITE);layout.addView(remaining);
         Button home=new Button(context);home.setText("홈으로 돌아가기");layout.addView(home);
         home.setOnClickListener(v->{reset();homeGraceUntil=SystemClock.elapsedRealtime()+3000;try{context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException e){stop.run();}});
-        Button exit=new Button(context);exit.setText("집중 모드 즉시 해제");layout.addView(exit);
+        Button exit=new Button(context,null,android.R.attr.borderlessButtonStyle);exit.setText("안전 해제");exit.setTextColor(Color.LTGRAY);exit.setTextSize(14);layout.addView(exit);
         exit.setOnClickListener(v->{reset();stop.run();});
         WindowManager.LayoutParams params=new WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,
