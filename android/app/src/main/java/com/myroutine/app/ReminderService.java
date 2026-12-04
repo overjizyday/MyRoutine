@@ -21,7 +21,7 @@ public class ReminderService extends Service {
     private void state(String s){if(!running)return;config.edit().putString("status",s).apply();getSystemService(NotificationManager.class).notify(1,ongoing(s));}
     private void poll(){if(!running)return;try{
         String base=config.getString("address",""), token=config.getString("token","");NotificationManager nm=getSystemService(NotificationManager.class);
-        if(!nm.areNotificationsEnabled()||nm.getNotificationChannel(ALERTS).getImportance()==NotificationManager.IMPORTANCE_NONE){state("예약 알림 권한 차단됨");return;}
+        if((Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)||!nm.areNotificationsEnabled()||nm.getNotificationChannel(ALERTS).getImportance()==NotificationManager.IMPORTANCE_NONE){state("예약 알림 권한 차단됨");return;}
         JSONArray events=Api.request(this,base,token,"/api/pending",null).getJSONArray("events");
         for(int i=0;i<events.length()&&running;i++){JSONObject event=events.getJSONObject(i);String eid=event.getString("id");String key=base+"|"+eid;
             if(!seen.contains(key)){
