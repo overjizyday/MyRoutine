@@ -24,7 +24,7 @@ public class MainActivity extends Activity {
             });
             scroll.requestApplyInsets();
         }
-        TextView title=new TextView(this);title.setText("MyRoutine v0.6");title.setTextSize(28);layout.addView(title);
+        TextView title=new TextView(this);title.setText("MyRoutine v0.6.1");title.setTextSize(28);layout.addView(title);
         TextView desc=new TextView(this);desc.setText("Tailscale 개인 알림 수신기\n공기계 서버 주소와 인증 키를 입력하세요.");layout.addView(desc);
         address=new EditText(this);address.setSingleLine(true);address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);address.setHint("http://100.x.x.x:8765");address.setText(prefs.getString("address",""));layout.addView(address);
         token=new EditText(this);token.setSingleLine(true);token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("token.txt 인증 키");token.setText(prefs.getString("token",""));layout.addView(token);
