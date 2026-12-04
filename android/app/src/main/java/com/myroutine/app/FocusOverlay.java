@@ -14,20 +14,20 @@ import android.view.*;
 import android.widget.*;
 import java.util.*;
 
-/** User-controlled focus overlay. No usage history is stored or transmitted. */
+/** Voluntary focus launcher. No app usage history is stored or transmitted. */
 final class FocusOverlay {
     private final Context context;
     private final SharedPreferences prefs;
     private final WindowManager windows;
-    private final Runnable stop;
     private View panel;
     private TextView remaining;
-    private String foreground="",shown="";
-    private long lastEvent, lastQuery, lastPackages, homeGraceUntil;
-    private final Set<String> launchable=new HashSet<>(),essential=new HashSet<>();
+    private String foreground="",shown="",diagnostic="";
+    private long lastEvent,lastQuery,lastQueryElapsed,lastPackages,launchGraceUntil;
+    private final Set<String> launchable=new HashSet<>(),essential=new HashSet<>(),homes=new HashSet<>();
+    private Set<String> shownAllowed=Collections.emptySet();
 
-    FocusOverlay(Context c,Runnable stop){
-        context=c;this.stop=stop;
+    FocusOverlay(Context c){
+        context=c;
         prefs=c.getSharedPreferences(FocusMonitor.PREFS,Context.MODE_PRIVATE);
         windows=c.getSystemService(WindowManager.class);
     }
@@ -37,10 +37,13 @@ final class FocusOverlay {
             return ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,android.os.Process.myUid(),c.getPackageName())==AppOpsManager.MODE_ALLOWED;
         }catch(RuntimeException e){return false;}
     }
+    private void state(String reason){
+        if(!reason.equals(diagnostic)){diagnostic=reason;prefs.edit().putString("overlay_status",reason).apply();}
+    }
     private void refreshPackages(long now){
         if(lastPackages!=0&&now-lastPackages<30000)return;
         PackageManager pm=context.getPackageManager();
-        launchable.clear();essential.clear();
+        launchable.clear();essential.clear();homes.clear();
         Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         for(ResolveInfo info:pm.queryIntentActivities(launcher,0))if(info.activityInfo!=null)launchable.add(info.activityInfo.packageName);
         Collections.addAll(essential,context.getPackageName(),"android","com.android.systemui","com.android.settings",
@@ -48,8 +51,9 @@ final class FocusOverlay {
             "com.samsung.android.dialer","com.samsung.android.incallui","com.android.incallui","com.android.emergency",
             "com.google.android.apps.safetyhub","com.android.permissioncontroller","com.google.android.permissioncontroller",
             "com.android.packageinstaller","com.google.android.packageinstaller","com.tailscale.ipn");
-        for(Intent intent:new Intent[]{new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-                new Intent(Intent.ACTION_DIAL),new Intent(Settings.ACTION_SETTINGS)}){
+        for(ResolveInfo info:pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),0))
+            if(info.activityInfo!=null)homes.add(info.activityInfo.packageName);
+        for(Intent intent:new Intent[]{new Intent(Intent.ACTION_DIAL),new Intent(Settings.ACTION_SETTINGS)}){
             for(ResolveInfo info:pm.queryIntentActivities(intent,0))if(info.activityInfo!=null)essential.add(info.activityInfo.packageName);
         }
         TelecomManager telecom=context.getSystemService(TelecomManager.class);
@@ -57,72 +61,111 @@ final class FocusOverlay {
         lastPackages=now;
     }
     private boolean updateForeground(){
-        long now=System.currentTimeMillis();
-        if(lastQuery==0||now<lastQuery||now-lastQuery>15000){hide();foreground="";lastEvent=0;lastQuery=now-5000;}
+        long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime();
+        if(lastQuery!=0&&(now<lastQuery||Math.abs((now-lastQuery)-(elapsed-lastQueryElapsed))>5000||elapsed-lastQueryElapsed>15000)){
+            reset("앱 전환 조회 공백 · 재확인");
+        }
         UsageStatsManager usage=context.getSystemService(UsageStatsManager.class);
-        if(usage==null)return false;
-        UsageEvents events=usage.queryEvents(Math.max(0,lastQuery-1000),now+1);
-        lastQuery=now;
-        if(events==null)return false;
+        if(usage==null){reset("사용 정보 서비스 없음");return false;}
+        long from=lastQuery==0?now-15000:lastQuery-3000;
+        UsageEvents events=usage.queryEvents(Math.max(0,from),now+1);
+        lastQuery=now;lastQueryElapsed=elapsed;
+        if(events==null){reset("앱 전환 정보 조회 실패");return false;}
         UsageEvents.Event e=new UsageEvents.Event();
+        // Replaying the overlap handles delayed and equal-timestamp lifecycle events.
+        long previous=lastEvent;
         while(events.hasNextEvent()){
             events.getNextEvent(e);
-            long t=e.getTimeStamp();if(t<=lastEvent)continue;
+            long t=e.getTimeStamp();if(t<previous)continue;
             int type=e.getEventType();String pkg=e.getPackageName();
             if(type==UsageEvents.Event.MOVE_TO_FOREGROUND){foreground=pkg==null?"":pkg;lastEvent=t;}
             else if(type==UsageEvents.Event.MOVE_TO_BACKGROUND&&Objects.equals(pkg,foreground)){foreground="";lastEvent=t;}
         }
-        // A displayed overlay may remain while continuous successful event queries
-        // show no app transition. A new overlay still requires recent evidence.
-        // Screen lock, calls, permission changes and query gaps clear that state.
-        return !foreground.isEmpty()&&(now-lastEvent<=120000||(panel!=null&&foreground.equals(shown)));
+        // No arbitrary age expiry during continuously successful event queries.
+        // Unknown foreground, query gaps, lock, calls and permission loss remain fail-open.
+        return !foreground.isEmpty();
     }
     void tick(long end,long lease){
         long now=SystemClock.elapsedRealtime();
         try{
-            if(now<homeGraceUntil||!prefs.getBoolean("enabled",false)||!prefs.getBoolean("blocking",false)||now>=Math.min(end,lease)
-                    ||!Settings.canDrawOverlays(context)||!usageGranted(context)){
-                reset();return;
-            }
+            if(!prefs.getBoolean("enabled",false)||end==0){reset("집중 시간 아님");return;}
+            if(now>=end){reset("집중 시간 종료");return;}
+            if(now>=lease){reset("서버 확인 만료");return;}
+            if(!Settings.canDrawOverlays(context)||!usageGranted(context)){reset("필수 권한 미허용");return;}
+            if(now<launchGraceUntil){hide("허용 앱 이동 중");return;}
             PowerManager power=context.getSystemService(PowerManager.class);
             KeyguardManager lock=context.getSystemService(KeyguardManager.class);
             AudioManager audio=context.getSystemService(AudioManager.class);
-            if(power==null||!power.isInteractive()||lock==null||lock.isKeyguardLocked()
-                    ||audio==null||audio.getMode()!=AudioManager.MODE_NORMAL){reset();return;}
+            if(power==null||!power.isInteractive()||lock==null||lock.isKeyguardLocked()){reset("화면 잠금 또는 꺼짐");return;}
+            if(audio==null||audio.getMode()!=AudioManager.MODE_NORMAL){reset("통화 또는 오디오 보호");return;}
             refreshPackages(now);
-            if(!updateForeground()||!launchable.contains(foreground)||essential.contains(foreground)
-                    ||prefs.getStringSet("allowed",Collections.emptySet()).contains(foreground)){
-                hide();return;
+            if(!updateForeground()){hide("전면 앱 확인 대기");return;}
+            Set<String> allowed=new HashSet<>(prefs.getStringSet("allowed",Collections.emptySet()));
+            if(essential.contains(foreground)||allowed.contains(foreground)){hide("허용 앱 또는 필수 기능");return;}
+            if(!launchable.contains(foreground)&&!homes.contains(foreground)){hide("일반 앱 영역 외 · 확인 불가");return;}
+            if(panel==null||!foreground.equals(shown)||!allowed.equals(shownAllowed)){
+                hide("집중 화면 갱신");show(foreground,allowed);
             }
-            if(panel==null||!foreground.equals(shown)){hide();show(foreground);}
+            state(homes.contains(foreground)?"집중 홈 표시 중":"집중 안내 표시 중");
             if(remaining!=null){long seconds=Math.max(0,(end-now+999)/1000);
                 remaining.setText("남은 시간: "+seconds/60+"분 "+seconds%60+"초");}
-        }catch(RuntimeException e){reset();}
+        }catch(RuntimeException e){reset("오버레이 오류 · "+e.getClass().getSimpleName());}
     }
-    private void show(String pkg){
+    private void open(Intent intent){
+        if(intent==null){Toast.makeText(context,"이 앱을 열 수 없습니다.",Toast.LENGTH_SHORT).show();return;}
+        try{
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            reset("허용 앱 이동 중");launchGraceUntil=SystemClock.elapsedRealtime()+1500;
+        }catch(RuntimeException e){Toast.makeText(context,"앱 실행 실패. 시스템 설정에서 확인하세요.",Toast.LENGTH_SHORT).show();}
+    }
+    private Button button(LinearLayout root,String label,View.OnClickListener click){
+        Button b=new Button(context);b.setText(label);b.setAllCaps(false);root.addView(b);b.setOnClickListener(click);return b;
+    }
+    private void show(String pkg,Set<String> allowed){
         LinearLayout layout=new LinearLayout(context);layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);int pad=(int)(28*context.getResources().getDisplayMetrics().density);
+        layout.setGravity(Gravity.CENTER_HORIZONTAL);int pad=(int)(24*context.getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);layout.setBackgroundColor(Color.rgb(23,33,48));layout.setClickable(true);
-        TextView title=new TextView(context);title.setText("MyRoutine · 집중 중");title.setTextSize(26);title.setTextColor(Color.WHITE);
+        TextView title=new TextView(context);title.setText("MyRoutine · 집중 홈");title.setTextSize(26);title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);layout.addView(title);
-        TextView note=new TextView(context);note.setText("이 앱은 지금 허용 목록에 없습니다.\n집중 시간에 맞춰 공부를 이어가세요.");
-        note.setTextSize(17);note.setTextColor(Color.WHITE);note.setGravity(Gravity.CENTER);layout.addView(note);
+        TextView note=new TextView(context);note.setText("집중 시간입니다. 아래 허용 앱을 실행하세요.");
+        note.setTextSize(16);note.setTextColor(Color.WHITE);note.setGravity(Gravity.CENTER);layout.addView(note);
         remaining=new TextView(context);remaining.setTextSize(22);remaining.setTextColor(Color.WHITE);layout.addView(remaining);
-        Button home=new Button(context);home.setText("홈으로 돌아가기");layout.addView(home);
-        home.setOnClickListener(v->{reset();homeGraceUntil=SystemClock.elapsedRealtime()+3000;try{context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException e){stop.run();}});
-        Button exit=new Button(context,null,android.R.attr.borderlessButtonStyle);exit.setText("안전 해제");exit.setTextColor(Color.LTGRAY);exit.setTextSize(14);layout.addView(exit);
-        exit.setOnClickListener(v->{reset();stop.run();});
+        ScrollView scroll=new ScrollView(context);LinearLayout apps=new LinearLayout(context);
+        apps.setOrientation(LinearLayout.VERTICAL);scroll.addView(apps);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        PackageManager pm=context.getPackageManager();
+        TreeMap<String,Intent> shortcuts=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for(String id:allowed){
+            if(!launchable.contains(id)||homes.contains(id)||id.equals(context.getPackageName()))continue;
+            try{Intent launch=pm.getLaunchIntentForPackage(id);if(launch!=null){
+                String label=pm.getApplicationLabel(pm.getApplicationInfo(id,0)).toString();
+                shortcuts.put(label+" · "+id,launch);
+            }}catch(PackageManager.NameNotFoundException ignored){}
+        }
+        for(Map.Entry<String,Intent> entry:shortcuts.entrySet()){
+            String label=entry.getKey().substring(0,entry.getKey().lastIndexOf(" · "));
+            button(apps,label,v->open(entry.getValue()));
+        }
+        if(shortcuts.isEmpty()){
+            TextView empty=new TextView(context);empty.setText("선택한 허용 앱이 없습니다.");empty.setTextColor(Color.LTGRAY);apps.addView(empty);
+        }
+        button(layout,"전화",v->open(new Intent(Intent.ACTION_DIAL)));
+        button(layout,"시스템 설정",v->open(new Intent(Settings.ACTION_SETTINGS)));
+        button(layout,"MyRoutine 집중 설정",v->open(new Intent(context,FocusActivity.class)));
         WindowManager.LayoutParams params=new WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT);
-        // Do not use immersive flags or cover the keyguard/system navigation.
+        // Do not use immersive flags or cover keyguard, status bar or system navigation.
         params.gravity=Gravity.CENTER;
-        windows.addView(layout,params);panel=layout;shown=pkg;
+        windows.addView(layout,params);panel=layout;shown=pkg;shownAllowed=new HashSet<>(allowed);
     }
-    void hide(){
-        View old=panel;panel=null;remaining=null;shown="";
-        if(old!=null)try{windows.removeViewImmediate(old);}catch(RuntimeException ignored){}
+    private void hide(String reason){
+        View old=panel;panel=null;remaining=null;shown="";shownAllowed=Collections.emptySet();
+        if(old!=null){
+            prefs.edit().putString("overlay_last_release",reason).apply();
+            try{windows.removeViewImmediate(old);}catch(RuntimeException ignored){}
+        }
+        state(reason);
     }
-    void reset(){hide();foreground="";lastEvent=0;lastQuery=0;}
+    void reset(String reason){hide(reason);foreground="";lastEvent=0;lastQuery=0;lastQueryElapsed=0;}
 }
