@@ -18,9 +18,13 @@ cat ~/.myroutine/token.txt
 인증 키는 64자리 문자열이다. GitHub, 채팅, 공개 화면에 올리지 않는다. 일정 DB는 `~/.myroutine/routine.sqlite3`에 저장된다. 운영 중 백업 시 SQLite 백업 기능을 쓰거나 서버 종료 후 DB 파일을 복사한다.
 
 ## 2. 갤럭시 APK 빌드
-현재 배포 ZIP에는 APK가 없으며 Android 소스만 포함된다. 빌드 및 실기기 테스트 전 개발 초판이다.
+현재 GitHub Actions에서 디버그 APK 빌드 및 Lint 검사에 성공했다. 실기기 테스트 전 개발판이다.
+
+- [빌드 실행 결과](https://github.com/overjizyday/MyRoutine/actions/runs/47291037773)
+- [테스트용 APK ZIP 다운로드](https://github.com/overjizyday/MyRoutine/actions/runs/47291037773/artifacts/15818728918) (GitHub 로그인 필요, 압축 해제 후 app-debug.apk 설치).
+- [실기기 검증 계획](DEVICE_TEST_PLAN.md)
 - PC: Android Studio에서 `android/` 폴더를 열고 JDK 17, Android SDK 35, Gradle 8.9로 동기화한 후 Build APK(s). 또는 해당 도구가 설치된 환경에서 `cd android && gradle :app:assembleDebug :app:lintDebug` 실행.
-- GitHub: 별도의 비공개 `MyRoutine` 저장소를 만들고 압축 안의 프로젝트 내용 전체(숨김 `.github/` 포함)를 저장소 루트에 push한다. Actions의 `Test and build APK` 실행 성공 시 `MyRoutine-v0.1-debug` artifact를 내려받아 압축을 풀면 `app-debug.apk`를 얻는다. 최초 CI는 서버 테스트 통과 후 SDK 설정에서 실패했다. 수정된 workflow의 실행 결과를 Actions에서 확인한다.
+- GitHub: 현재 MyRoutine 저장소의 Actions에서 `Test and build APK`의 성공 실행을 선택한다. `MyRoutine-v0.1-debug` artifact를 내려받아 압축을 풀면 `app-debug.apk`를 얻는다. 최초 CI의 SDK 오류는 Ubuntu 24.04 고정 및 SDK 도구 경로 지정으로 해결했다. 공개 저장소에 인증 키, 개인 일정 DB, 개인 IP 등은 올리지 않는다.
 - CI의 디버그 서명 키는 빌드마다 달라질 수 있으므로 버전 업데이트 때 재설치가 필요할 수 있다. 안정 버전에는 별도 고정 서명 키를 설정한다.
 
 ## 3. 연결 및 사용
