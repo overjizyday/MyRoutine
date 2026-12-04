@@ -1,7 +1,7 @@
-"""MyRoutine v0.3: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.6: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, date, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
 HTML = Path(__file__).with_name('index.html')
+TIMETABLE = Path(__file__).with_name('timetable.html')
 
 class Store:
     def __init__(self, path):
@@ -23,7 +24,12 @@ class Store:
             CREATE TABLE IF NOT EXISTS time_blocks(
                 id TEXT PRIMARY KEY, theme TEXT NOT NULL, title TEXT NOT NULL,
                 start_at INTEGER NOT NULL, duration INTEGER NOT NULL,
-                repeat TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0);''')
+                repeat TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS timetable(
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, theme TEXT NOT NULL,
+                first_date TEXT NOT NULL, last_date TEXT NOT NULL,
+                days INTEGER NOT NULL, start_min INTEGER NOT NULL, end_min INTEGER NOT NULL,
+                priority INTEGER NOT NULL);''')
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -58,6 +64,41 @@ class Store:
     def delete_block(self,block_id):
         with self.db() as db:
             return db.execute('DELETE FROM time_blocks WHERE id=?',(block_id,)).rowcount>0
+    def save_class(self, title, theme, first_date, last_date, days, start_min, end_min, priority=0, class_id=None):
+        if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('과목명은 1~100자')
+        if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
+        if not isinstance(first_date,str) or not isinstance(last_date,str): raise ValueError('학기 날짜 필요')
+        first=date.fromisoformat(first_date); last=date.fromisoformat(last_date)
+        if first.isoformat()!=first_date or last.isoformat()!=last_date or not date(2000,1,1)<=first<=last<=date(2100,1,1):
+            raise ValueError('학기 날짜 확인')
+        if type(days) is not int or not 1<=days<=127: raise ValueError('요일을 하나 이상 선택하세요')
+        if type(start_min) is not int or type(end_min) is not int or not 0<=start_min<end_min<=1440: raise ValueError('같은 날의 시작/종료 시각 확인')
+        if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
+        if class_id is not None and (not isinstance(class_id,str) or not class_id): raise ValueError('id 필요')
+        values=(title.strip(),theme.strip(),first_date,last_date,days,start_min,end_min,priority)
+        with self.db() as db:
+            if class_id is None:
+                class_id=uuid.uuid4().hex
+                db.execute('INSERT INTO timetable VALUES(?,?,?,?,?,?,?,?,?)',(class_id,*values))
+            elif not db.execute('UPDATE timetable SET title=?,theme=?,first_date=?,last_date=?,days=?,start_min=?,end_min=?,priority=? WHERE id=?',(*values,class_id)).rowcount:
+                return None
+        return class_id
+    def delete_class(self,class_id):
+        with self.db() as db:
+            return db.execute('DELETE FROM timetable WHERE id=?',(class_id,)).rowcount>0
+    def classes(self):
+        with self.db() as db:
+            return [dict(r) for r in db.execute('SELECT * FROM timetable ORDER BY start_min,title,id')]
+    def active_classes(self,now):
+        local=datetime.fromtimestamp(now,KST); day=local.date().isoformat()
+        midnight=int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp())
+        result=[]
+        for c in self.classes():
+            if c['first_date']<=day<=c['last_date'] and c['days'] & (1<<local.weekday()):
+                start=midnight+c['start_min']*60; end=midnight+c['end_min']*60
+                if start<=now<end:
+                    result.append({**c,'id':'class:'+c['id'],'source':'timetable','occurrence_start':start,'occurrence_end':end})
+        return result
     @staticmethod
     def occurrence(block,now):
         start=block['start_at']; repeat=block['repeat']
@@ -79,6 +120,7 @@ class Store:
             start=self.occurrence(b,now)
             if start is not None:
                 active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
+        active.extend(self.active_classes(now))
         active.sort(key=lambda b:(b['priority'],b['occurrence_start'],b['id']),reverse=True)
         return {'blocks':blocks,'active':active[0] if active else None,'server_time':now}
     def tick(self, now=None):
@@ -130,19 +172,29 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path
         if method=='GET' and path=='/':
             return self.respond(200,HTML.read_bytes(),'text/html; charset=utf-8')
+        if method=='GET' and path=='/timetable':
+            return self.respond(200,TIMETABLE.read_bytes(),'text/html; charset=utf-8')
         if not self.authorized(): return self.respond(401,{'error':'인증 실패'})
         s=self.server.store
         try:
             if method=='GET':
                 if path=='/api/pending': return self.respond(200,{'events':s.pending()})
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
+                if path=='/api/timetable': return self.respond(200,{'classes':s.classes()})
                 if path=='/api/blocks': return self.respond(200,s.blocks())
-                if path=='/api/health': return self.respond(200,{'version':'0.3','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.6','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/timetable':
+                    cid=s.save_class(data.get('title'),data.get('theme'),data.get('first_date'),data.get('last_date'),data.get('days'),data.get('start_min'),data.get('end_min'),data.get('priority',0),data.get('id'))
+                    return self.respond(200 if data.get('id') else 201,{'id':cid}) if cid else self.respond(404,{'error':'없는 수업'})
+                if path=='/api/timetable/delete':
+                    if not isinstance(data.get('id'),str): raise ValueError('id 필요')
+                    ok=s.delete_class(data['id'])
+                    return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/blocks':
                     bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'))
                     return self.respond(200 if data.get('id') else 201,{'id':bid}) if bid else self.respond(404,{'error':'없는 시간 블록'})
@@ -195,7 +247,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.1 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.6 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
