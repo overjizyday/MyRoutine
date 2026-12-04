@@ -27,7 +27,7 @@ final class FocusMonitor {
     }
     void start(){main.post(loop);}
     private void publish(String status,long deadline){
-        settings.edit().putString("status",status).putLong("deadline",deadline).apply();
+        settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt).apply();
     }
     private void announce(String title,String body){
         NotificationManager nm=context.getSystemService(NotificationManager.class);
@@ -87,8 +87,6 @@ final class FocusMonitor {
                 if(SystemClock.elapsedRealtime()>=Math.min(endAt,leaseAt)){clear("시간 블록 종료",false);return;}
                 String title=block.optString("theme")+" · "+block.optString("title");
                 publish("집중 중: "+title,Math.min(endAt,leaseAt));
-                // Actual end is shown separately from the short freshness lease.
-                settings.edit().putLong("end_at",endAt).apply();
                 if(changed)announce("집중 모드 시작",title+" · v0.4는 제한 예고만 표시");
             });
         });
