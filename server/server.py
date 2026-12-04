@@ -110,7 +110,9 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error: return self.respond(503,{'error':'DB 오류; 재시도 필요'})
     def log_message(self,fmt,*args):
         # Don't log bearer keys or request bodies.
-        if self.path not in ('/api/pending','/api/ack'): super().log_message(fmt,*args)
+        # Invalid request lines may be rejected before parse_request sets path.
+        if getattr(self, 'path', None) not in ('/api/pending','/api/ack'):
+            super().log_message(fmt,*args)
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
