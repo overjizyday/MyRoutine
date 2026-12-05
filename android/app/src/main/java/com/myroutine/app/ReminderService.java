@@ -25,8 +25,8 @@ public class ReminderService extends Service {
     private void syncWidget(){
         if(!running)return;
         try{
-            if(focusPlanReminderEnabled())checkPlanReminder();
-            if(!DeadlineCache.widgetsPresent(this)&&!DeadlineLiveWallpaper.visible())return;
+            if(focusPlanReminderEnabled())checkPlanReminder();else getSystemService(NotificationManager.class).cancel(95);
+            if(!DeadlineCache.widgetsPresent(this)&&!DeadlineLiveWallpaper.active())return;
             String base=config.getString("address",""),key=config.getString("token","");
             long requested=SystemClock.elapsedRealtime();
             JSONArray data=Api.request(this,base,key,"/api/deadlines",null).getJSONArray("deadlines");
