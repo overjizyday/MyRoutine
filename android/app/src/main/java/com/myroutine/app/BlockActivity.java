@@ -34,7 +34,7 @@ public class BlockActivity extends Activity {
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
-        scroll.addView(root);setContentView(scroll);
+        scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){
             scroll.setOnApplyWindowInsetsListener((v,insets)->{
                 Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
@@ -57,19 +57,19 @@ public class BlockActivity extends Activity {
         priority=field(root,"겹칠 때 우선순위 (0~9, 높을수록 우선)",1,true);
         repeat=new Spinner(this);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,LABELS);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);repeat.setAdapter(adapter);root.addView(repeat);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);repeat.setAdapter(adapter);RoutineUi.spinner(repeat);RoutineUi.append(root,repeat,4,6);
         save=button(root,"시간 블록 추가");reset=button(root,"새 블록 작성");refresh=button(root,"새로고침");
         status=label(root,"",15);label(root,"등록된 시간 블록",20);
         list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);root.addView(list);
         save.setOnClickListener(v->save());reset.setOnClickListener(v->reset());refresh.setOnClickListener(v->request(null,null,"조회 완료",false));
         reset();request(null,null,"조회 완료",false);
     }
-    private TextView label(LinearLayout parent,String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);parent.addView(t);return t;}
-    private Button button(LinearLayout parent,String text){Button b=new Button(this);b.setText(text);parent.addView(b);return b;}
+    private TextView label(LinearLayout parent,String text,int size){return RoutineUi.label(parent,text,size);}
+    private Button button(LinearLayout parent,String text){return RoutineUi.button(parent,text);}
     private EditText field(LinearLayout parent,String hint,int max,boolean number){
         EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);
         e.setInputType(number?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT);
-        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});parent.addView(e);return e;
+        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});RoutineUi.field(e);RoutineUi.append(parent,e,4,6);return e;
     }
     private void showTime(){date.setText("시작 날짜: "+start.toLocalDate());time.setText("시작 시각: "+start.toLocalTime());}
     private void reset(){
@@ -123,11 +123,11 @@ public class BlockActivity extends Activity {
         if(blocks==null||blocks.length()==0){label(list,"등록된 시간 블록이 없습니다.",15);return;}
         for(int i=0;i<blocks.length();i++){
             JSONObject b=blocks.optJSONObject(i);if(b==null)continue;
-            label(list,b.optString("theme")+" · "+b.optString("title"),18);
+            LinearLayout card=RoutineUi.card(list);label(card,b.optString("theme")+" · "+b.optString("title"),18);
             String mode=b.optString("repeat");for(int j=0;j<REPEATS.length;j++)if(REPEATS[j].equals(mode)){mode=LABELS[j];break;}
-            long begin=b.optLong("start_at");label(list,format(begin)+" ~ "+format(begin+b.optInt("duration"))+" · "+mode+" · 우선순위 "+b.optInt("priority"),14);
-            button(list,"수정").setOnClickListener(v->edit(b));
-            button(list,"삭제").setOnClickListener(v->{if(busy)return;new AlertDialog.Builder(this).setMessage("이 시간 블록을 삭제할까요?")
+            long begin=b.optLong("start_at");label(card,format(begin)+" ~ "+format(begin+b.optInt("duration"))+" · "+mode+" · 우선순위 "+b.optInt("priority"),14);
+            button(card,"수정").setOnClickListener(v->edit(b));
+            button(card,"삭제").setOnClickListener(v->{if(busy)return;new AlertDialog.Builder(this).setMessage("이 시간 블록을 삭제할까요?")
                 .setNegativeButton("아니오",null).setPositiveButton("삭제",(d,w)->{
                     try{request("/api/blocks/delete",new JSONObject().put("id",b.optString("id")),"삭제 완료",b.optString("id").equals(editing));}
                     catch(Exception e){status.setText(e.getMessage());}
