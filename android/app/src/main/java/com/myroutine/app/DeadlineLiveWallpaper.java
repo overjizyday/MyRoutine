@@ -7,16 +7,16 @@ import android.view.SurfaceHolder;
 import org.json.JSONObject;
 
 public class DeadlineLiveWallpaper extends WallpaperService {
-    private static volatile int visibleEngines;
-    static boolean visible(){return visibleEngines>0;}
-    @Override public Engine onCreateEngine(){return new DisplayEngine();}
+    private static volatile int engines;
+    static boolean active(){return engines>0;}
+    @Override public Engine onCreateEngine(){engines++;return new DisplayEngine();}
     private final class DisplayEngine extends Engine {
         private final Handler main=new Handler(Looper.getMainLooper());
         private boolean visible,ready;
         private String signature="";
         private final Runnable refresh=this::draw;
         @Override public void onVisibilityChanged(boolean value){
-            if(visible!=value){visible=value;visibleEngines+=value?1:-1;}
+            visible=value;
             main.removeCallbacks(refresh);
             if(visible){signature="";draw();}
         }
@@ -24,7 +24,7 @@ public class DeadlineLiveWallpaper extends WallpaperService {
             super.onSurfaceChanged(holder,format,width,height);ready=true;signature="";main.removeCallbacks(refresh);draw();
         }
         @Override public void onSurfaceDestroyed(SurfaceHolder holder){ready=false;main.removeCallbacks(refresh);super.onSurfaceDestroyed(holder);}
-        @Override public void onDestroy(){if(visible){visible=false;visibleEngines--;}ready=false;main.removeCallbacks(refresh);super.onDestroy();}
+        @Override public void onDestroy(){visible=false;engines=Math.max(0,engines-1);ready=false;main.removeCallbacks(refresh);super.onDestroy();}
         private void draw(){
             main.removeCallbacks(refresh);
             if(!ready)return;
