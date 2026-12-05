@@ -24,7 +24,7 @@ public class PlanActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
-        ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(1);int pad=(int)(16*getResources().getDisplayMetrics().density);
+        ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);
         root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});scroll.requestApplyInsets();}
         label(root,"하루 계획 · v0.10",26);button(root,"뒤로").setOnClickListener(v->finish());
@@ -48,7 +48,7 @@ public class PlanActivity extends Activity {
         date.setOnClickListener(v->new DatePickerDialog(this,(d,y,m,dd)->choose(LocalDate.of(y,m+1,dd)),day.getYear(),day.getMonthValue()-1,day.getDayOfMonth()).show());
         load.setOnClickListener(v->choose(day));
         status=label(root,"조회 대기",16);
-        rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
+        rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);root.addView(rows);
         add=button(root,"계획 항목 추가");add.setOnClickListener(v->{if(entries.size()<40){addRow(null);dirty=true;}});
         draft=button(root,"초안 저장");confirm=button(root,"계획 확정");draft.setOnClickListener(v->save(false));confirm.setOnClickListener(v->save(true));
         label(root,"시각은 HH:MM 형식이며 종료만 24:00을 사용할 수 있습니다. 자정을 넘는 일정은 두 날짜에 나누세요. 빈 계획도 휴식일로 확정 가능합니다.",14);
@@ -63,7 +63,7 @@ public class PlanActivity extends Activity {
     private void showDay(){date.setText("날짜: "+day);}
     private void choose(LocalDate selected){if(busy)return;if(dirty)new AlertDialog.Builder(this).setMessage("저장하지 않은 변경을 버릴까요?").setNegativeButton("취소",null).setPositiveButton("불러오기",(d,w)->{day=selected;showDay();request(null);}).show();else{day=selected;showDay();request(null);}}
     private void addRow(JSONObject item){
-        Row r=new Row();r.root=new LinearLayout(this);r.root.setOrientation(1);rows.addView(r.root);
+        Row r=new Row();r.root=new LinearLayout(this);r.root.setOrientation(LinearLayout.VERTICAL);rows.addView(r.root);
         r.title=field(r.root,"할 일",item==null?"":item.optString("title"),100);r.start=field(r.root,"시작 HH:MM",hm(item==null?540:item.optInt("start")),5);r.end=field(r.root,"종료 HH:MM",hm(item==null?600:item.optInt("end")),5);
         r.kind=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"일반 계획","자유 시간"});a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);r.kind.setAdapter(a);r.root.addView(r.kind);r.kind.setSelection(item!=null&&"free".equals(item.optString("kind"))?1:0);
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean initial=true;public void onItemSelected(AdapterView<?> p,android.view.View v,int pos,long id){if(!initial)dirty=true;initial=false;}public void onNothingSelected(AdapterView<?> p){}});
