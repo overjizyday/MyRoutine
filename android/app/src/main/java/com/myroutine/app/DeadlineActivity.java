@@ -29,19 +29,19 @@ public class DeadlineActivity extends Activity {
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
-        scroll.addView(root);setContentView(scroll);
+        scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,insets)->{
             Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             v.setPadding(b.left,b.top,b.right,b.bottom);return insets;});scroll.requestApplyInsets();}
         label(root,"학사 일정 · D-day",26);
-        button(root,"뒤로").setOnClickListener(v->finish());
+        button(root,"‹ 뒤로").setOnClickListener(v->finish());
         label(root,"시험, 과제, 개강 등의 마감 일정을 확인합니다. 본폰과 PC에서 추가·수정·삭제할 수 있습니다. 위젯에는 선택한 일정 또는 가장 가까운 미완료 일정이 표시됩니다. 집중 모드와 기상 알람에는 영향을 주지 않습니다.",15);
         add=button(root,"학사 일정 추가");add.setOnClickListener(v->editor(null));
         button(root,"위젯 일정 자동 선택").setOnClickListener(v->{DeadlineCache.select(this,"");if(loaded)render();});
         button(root,"D-day 자동 배경화면").setOnClickListener(v->wallpaper());
         label(root,"자동 배경화면은 시스템 미리보기에서 직접 선택합니다. 다른 배경으로 변경하면 자동 갱신도 종료됩니다.",14);
         filter=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);filter.setAdapter(adapter);root.addView(filter);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);filter.setAdapter(adapter);RoutineUi.spinner(filter);RoutineUi.append(root,filter,4,6);
         completed=new CheckBox(this);completed.setText("완료 항목 포함");root.addView(completed);
         refresh=button(root,"새로고침");status=label(root,"조회 대기",15);
         list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);root.addView(list);
@@ -52,8 +52,8 @@ public class DeadlineActivity extends Activity {
         completed.setOnCheckedChangeListener((v,x)->{if(loaded)render();});
         refresh.setOnClickListener(v->request(null,null));request(null,null);
     }
-    private TextView label(LinearLayout root,String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);root.addView(t);return t;}
-    private Button button(LinearLayout root,String text){Button b=new Button(this);b.setText(text);root.addView(b);return b;}
+    private TextView label(LinearLayout root,String text,int size){return RoutineUi.label(root,text,size);}
+    private Button button(LinearLayout root,String text){return RoutineUi.button(root,text);}
     private String category(String c){for(int i=1;i<categories.length;i++)if(categories[i].equals(c))return labels[i];return c;}
     private void render(){
         list.removeAllViews();String category=categories[filter.getSelectedItemPosition()];int count=0;
@@ -83,13 +83,13 @@ public class DeadlineActivity extends Activity {
                 Button pin=button(card,d.optString("id").equals(DeadlineCache.selected(this))?"위젯 지정됨":"위젯에 표시");
                 pin.setEnabled(!busy);pin.setOnClickListener(v->{DeadlineCache.select(this,d.optString("id"));render();});
             }
-            list.addView(card);android.view.View line=new android.view.View(this);line.setBackgroundColor(0xffdddddd);list.addView(line,new LinearLayout.LayoutParams(-1,1));
+            RoutineUi.card(list,card);
         }
         if(count==0)label(list,"표시할 일정이 없습니다.",16);
     }
     private EditText field(LinearLayout root,String hint,String value,int max){
         EditText e=new EditText(this);e.setHint(hint);e.setText(value);
-        e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(max)});root.addView(e);return e;
+        e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(max)});RoutineUi.field(e);RoutineUi.append(root,e,4,6);return e;
     }
     private void editor(JSONObject d){
         if(busy)return;
