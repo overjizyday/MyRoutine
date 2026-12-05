@@ -52,6 +52,12 @@ jobs:
           mkdir -p /tmp/wake-tests
           javac -d /tmp/wake-tests android/app/src/main/java/com/myroutine/app/WakeTime.java android/tests/WakeTimeTest.java
           java -cp /tmp/wake-tests com.myroutine.app.WakeTimeTest
+      - name: Test KST D-day display
+        shell: bash
+        run: |
+          mkdir -p /tmp/deadline-tests
+          javac -d /tmp/deadline-tests android/app/src/main/java/com/myroutine/app/DeadlineDay.java android/tests/DeadlineDayTest.java
+          java -cp /tmp/deadline-tests com.myroutine.app.DeadlineDayTest
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
         working-directory: android
       - name: Name APK by app version
