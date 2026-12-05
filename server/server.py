@@ -1,4 +1,4 @@
-"""MyRoutine v0.6.1: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.8: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -10,6 +10,7 @@ KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
 HTML = Path(__file__).with_name('index.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
+DEADLINES = Path(__file__).with_name('deadlines.html')
 
 class Store:
     def __init__(self, path):
@@ -29,7 +30,11 @@ class Store:
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, theme TEXT NOT NULL,
                 first_date TEXT NOT NULL, last_date TEXT NOT NULL,
                 days INTEGER NOT NULL, start_min INTEGER NOT NULL, end_min INTEGER NOT NULL,
-                priority INTEGER NOT NULL);''')
+                priority INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS deadlines(
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
+                course TEXT NOT NULL, due INTEGER NOT NULL, notes TEXT NOT NULL,
+                offsets TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);''')
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -122,6 +127,57 @@ class Store:
                 active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
         active.sort(key=lambda b:(b['priority'],b['occurrence_start'],b['id']),reverse=True)
         return {'blocks':blocks,'active':active[0] if active else None,'active_classes':self.active_classes(now),'server_time':now}
+    @staticmethod
+    def deadline_label(days):
+        return 'D-day' if days==0 else f'D-{days}' if days>0 else f'D+{-days}'
+    @staticmethod
+    def reminder_due(due,offset):
+        local=datetime.fromtimestamp(due,KST)
+        day=local.date()-timedelta(days=offset)
+        morning=int(datetime.combine(day,datetime.min.time(),KST).timestamp())+9*3600
+        return min(morning,due)
+    def save_deadline(self,title,category,course,due,notes,offsets,deadline_id=None):
+        if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
+        if category not in ('exam','assignment','semester','other'): raise ValueError('분류 확인')
+        if not isinstance(course,str) or len(course)>80: raise ValueError('과목명은 최대 80자')
+        if type(due) is not int or not 946684800<=due<=4102444800: raise ValueError('날짜/시간 확인')
+        if not isinstance(notes,str) or len(notes)>1000: raise ValueError('메모는 최대 1000자')
+        if not isinstance(offsets,list) or len(offsets)>10 or any(type(x) is not int or not 0<=x<=365 for x in offsets): raise ValueError('알림은 0~365일 전, 최대 10개')
+        if deadline_id is not None and (not isinstance(deadline_id,str) or not deadline_id): raise ValueError('id 필요')
+        values=(title.strip(),category,course.strip(),due,notes,json.dumps(sorted(set(offsets))))
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if deadline_id is None:
+                if db.execute('SELECT COUNT(*) FROM deadlines').fetchone()[0]>=200: raise ValueError('최대 200개, 완료 항목을 정리하세요')
+                deadline_id=uuid.uuid4().hex
+                db.execute('INSERT INTO deadlines VALUES(?,?,?,?,?,?,?,0)',(deadline_id,*values))
+            elif not db.execute('UPDATE deadlines SET title=?,category=?,course=?,due=?,notes=?,offsets=? WHERE id=?',(*values,deadline_id)).rowcount:
+                return None
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('deadline:'+deadline_id,))
+        return deadline_id
+    def finish_deadline(self,deadline_id,done):
+        if type(done) is not bool: raise ValueError('완료 상태 확인')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            changed=db.execute('UPDATE deadlines SET done=? WHERE id=?',(int(done),deadline_id)).rowcount
+            if done: db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('deadline:'+deadline_id,))
+            return changed>0
+    def delete_deadline(self,deadline_id):
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            changed=db.execute('DELETE FROM deadlines WHERE id=?',(deadline_id,)).rowcount
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('deadline:'+deadline_id,))
+            return changed>0
+    def deadlines(self,now=None):
+        now=int(time.time()) if now is None else now
+        today=datetime.fromtimestamp(now,KST).date()
+        with self.db() as db:
+            rows=[dict(r) for r in db.execute('SELECT * FROM deadlines ORDER BY done,due,id')]
+        for row in rows:
+            days=(datetime.fromtimestamp(row['due'],KST).date()-today).days
+            row.update(offsets=json.loads(row['offsets']),days_left=days,dday=self.deadline_label(days),
+                       overdue=not row['done'] and row['due']<now)
+        return {'deadlines':rows,'server_time':now}
     def tick(self, now=None):
         now=int(time.time()) if now is None else now
         with self.db() as db:
@@ -133,6 +189,15 @@ class Store:
                     eid=hashlib.sha256(f"{s['id']}:{due}".encode()).hexdigest()
                     db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,s['id'],s['title'],s['body'],due))
                 db.execute('UPDATE schedules SET next_at=?,active=? WHERE id=?',(due+p if p else due,int(bool(p)),s['id']))
+            for item in db.execute('SELECT * FROM deadlines WHERE done=0'):
+                sid='deadline:'+item['id']
+                for offset in json.loads(item['offsets']):
+                    due=self.reminder_due(item['due'],offset)
+                    if now-EXPIRY<=due<=now:
+                        eid=hashlib.sha256(f"{sid}:{due}".encode()).hexdigest()
+                        title=f"{self.deadline_label(offset)} · {item['title']}"
+                        body=(item['course']+' · ' if item['course'] else '')+datetime.fromtimestamp(item['due'],KST).strftime('%Y-%m-%d %H:%M KST')
+                        db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,sid,title,body,due))
             db.execute('DELETE FROM deliveries WHERE due<?',(now-7*86400,))
     def pending(self, now=None):
         now=int(time.time()) if now is None else now
@@ -173,20 +238,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,HTML.read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/timetable':
             return self.respond(200,TIMETABLE.read_bytes(),'text/html; charset=utf-8')
+        if method=='GET' and path=='/deadlines':
+            return self.respond(200,DEADLINES.read_bytes(),'text/html; charset=utf-8')
         if not self.authorized(): return self.respond(401,{'error':'인증 실패'})
         s=self.server.store
         try:
             if method=='GET':
                 if path=='/api/pending': return self.respond(200,{'events':s.pending()})
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
+                if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes()})
                 if path=='/api/blocks': return self.respond(200,s.blocks())
-                if path=='/api/health': return self.respond(200,{'version':'0.6.1','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.8','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/deadlines':
+                    did=s.save_deadline(data.get('title'),data.get('category'),data.get('course',''),data.get('due'),data.get('notes',''),data.get('offsets',[]),data.get('id'))
+                    return self.respond(200 if data.get('id') else 201,{'id':did}) if did else self.respond(404,{'error':'없는 마감'})
+                if path in ('/api/deadlines/done','/api/deadlines/delete'):
+                    if not isinstance(data.get('id'),str): raise ValueError('id 필요')
+                    ok=s.finish_deadline(data['id'],data.get('done')) if path.endswith('/done') else s.delete_deadline(data['id'])
+                    return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/timetable':
                     cid=s.save_class(data.get('title'),data.get('theme'),data.get('first_date'),data.get('last_date'),data.get('days'),data.get('start_min'),data.get('end_min'),data.get('priority',0),data.get('id'))
                     return self.respond(200 if data.get('id') else 201,{'id':cid}) if cid else self.respond(404,{'error':'없는 수업'})
@@ -246,7 +321,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.6.1 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.8 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
