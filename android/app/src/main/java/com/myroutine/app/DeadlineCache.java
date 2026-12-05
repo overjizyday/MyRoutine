@@ -18,8 +18,12 @@ final class DeadlineCache {
         SharedPreferences config=c.getSharedPreferences("config",Context.MODE_PRIVATE);
         return fingerprint(config.getString("address",""),config.getString("token",""));
     }
-    static synchronized void save(Context c,JSONArray data,String base,String key){
+    private static long latestRequest=-1;
+    private static String latestIdentity="";
+    static synchronized void save(Context c,JSONArray data,String base,String key,long requested){
         String id=fingerprint(base,key);if(!identity(c).equals(id))return;
+        if(id.equals(latestIdentity)&&requested<latestRequest)return;
+        latestIdentity=id;latestRequest=requested;
         JSONArray minimal=new JSONArray();
         for(int i=0;i<data.length();i++){
             JSONObject d=data.optJSONObject(i);if(d==null||d.optInt("done")!=0)continue;
