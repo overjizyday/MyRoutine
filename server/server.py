@@ -160,6 +160,10 @@ class Store:
             for x in current['items']:
                 if current['confirmed'] and x['kind']=='free' and x['start']>minute:
                     end=min(end,int(datetime.combine(today,datetime.min.time(),KST).timestamp())+x['start']*60)
+            if minute>=1380 and tomorrow['confirmed']:
+                for x in tomorrow['items']:
+                    if x['kind']=='free':
+                        end=min(end,int(datetime.combine(end_day,datetime.min.time(),KST).timestamp())+x['start']*60)
             if not free and end>now:
                 night={'id':'night:'+start_day.isoformat(),'title':'취침 시간','occurrence_start':start,'occurrence_end':end}
         return {'today':current,'tomorrow':tomorrow,'needs_plan':minute>=1320 and not tomorrow['confirmed'],'free_now':bool(free),'night':night,'server_time':now}
