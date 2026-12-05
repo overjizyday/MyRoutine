@@ -90,3 +90,5 @@
 
 ## v0.10.1 UI 개선
 - 기존 32개 서버 테스트, Java WakeTime 8개 및 DeadlineDay 6개, 웹 JS 문법, Android 컴파일/lint 회귀 검사 대상. v0.10 실기기 체크리스트 미제출. UI 변경 실제 화면, 큰 글꼴/화면 회전, 서버 설정 팝업, 카드/폼 조작, 집중 홈 앱 실행, 위젯/배경화면은 실기기 확인 필요. 알람 소리 시험 보류 유지.
+
+- 첫 UI 빌드 CI 47492114483: 서버 32/32, JS 검사, Java 계산 검사 통과. Android Lint NewApi 오류(windowLightNavigationBar API 27, 앱 minSdk 26). 해당 속성 제거 및 어두운 내비게이션 바로 대비 유지. 수정 CI 47492292300에서 재검증.
