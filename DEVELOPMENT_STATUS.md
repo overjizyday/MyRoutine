@@ -108,3 +108,5 @@
 - 선택형 취침 집중 23~06시 KST: 기존 집중 모드와 권한 및 수신 서비스가 활성화되어야 적용, 확정 자유 시간에 취침 제한 제외(기존 일반 집중 블록은 독립 유지). 안전 해제/전화/권한/연결 만료 정책 유지. 취침 자체는 새 소리 알림 없음. 서버/앱 업데이트 필요. v0.9 실기기 체크리스트 미제출, 알람 관련 추가 개발 보류 유지.
 
 - v0.10 첫 CI 47491003317 실패: 기존 1970년 기준 시간 블록 회귀 테스트 2개가 신규 계획 날짜 검증과 충돌, Android Lint WrongConstant 3개(LinearLayout 방향 상수). 날짜 허용 범위 조정 및 LinearLayout.VERTICAL 명시로 수정. 수정판 CI 47491148768에서 재검증 중.
+
+- 수정판 CI 47491148768 (c5683a6d74f630f863af3b9d8d90fc9eb451bcce): Python 32/32(4.845초), JS 검사 4페이지, WakeTime 및 DeadlineDay 검사 단계, Android compile/lint 및 APK 업로드 성공. https://github.com/overjizyday/MyRoutine/actions/runs/47491148768/artifacts/15919634898 . Android 후처리 진행 중 조회 시점. 실기기 미검증.
