@@ -1,0 +1,24 @@
+package com.myroutine.app;
+import android.app.*;
+import android.os.*;
+import android.content.SharedPreferences;
+import android.widget.*;
+import org.json.*;
+import java.util.concurrent.*;
+public class ThemeActivity extends Activity {
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private SharedPreferences config; private LinearLayout list;private TextView status;private JSONArray themes=new JSONArray();private boolean busy;
+    @Override public void onCreate(Bundle b){super.onCreate(b);config=getSharedPreferences("config",MODE_PRIVATE);ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(1);scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
+        RoutineUi.label(root,"테마 관리",28);RoutineUi.button(root,"뒤로").setOnClickListener(v->finish());RoutineUi.label(root,"테마는 서버에 저장됩니다. 삭제해도 기존 일정은 유지됩니다.",14);status=RoutineUi.label(root,"",14);
+        list=new LinearLayout(this);list.setOrientation(1);root.addView(list);RoutineUi.button(root,"+ 대테마 추가").setOnClickListener(v->ask("대테마 이름",name->{try{JSONArray next=copy();next.put(new JSONObject().put("name",name).put("children",new JSONArray()));request(next);}catch(Exception e){status.setText(e.getMessage());}}));request(null);}
+    interface NameAction{void run(String name);}
+    private JSONArray copy()throws JSONException{return new JSONArray(themes.toString());}
+    private void ask(String title,NameAction action){if(busy)return;EditText e=new EditText(this);e.setSingleLine();new AlertDialog.Builder(this).setTitle(title).setView(e).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->{String name=e.getText().toString().trim();if(!name.isEmpty())action.run(name);}).show();}
+    private void confirm(Runnable action){if(!busy)new AlertDialog.Builder(this).setMessage("테마를 삭제할까요? 기존 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->action.run()).show();}
+    private void render(){list.removeAllViews();for(int i=0;i<themes.length();i++){final int index=i;JSONObject t=themes.optJSONObject(i);LinearLayout card=RoutineUi.card(list);RoutineUi.label(card,t.optString("name"),20);JSONArray children=t.optJSONArray("children");
+        for(int j=0;j<children.length();j++){final int child=j;RoutineUi.button(card,children.optString(j)+" · 삭제").setOnClickListener(v->confirm(()->{try{JSONArray n=copy();n.getJSONObject(index).getJSONArray("children").remove(child);request(n);}catch(Exception e){status.setText(e.getMessage());}}));}
+        RoutineUi.button(card,"+ 소테마 추가").setOnClickListener(v->ask("소테마 이름",name->{try{JSONArray n=copy();n.getJSONObject(index).getJSONArray("children").put(name);request(n);}catch(Exception e){status.setText(e.getMessage());}}));
+        RoutineUi.button(card,"대테마 삭제").setOnClickListener(v->confirm(()->{try{JSONArray n=copy();n.remove(index);request(n);}catch(Exception e){status.setText(e.getMessage());}}));}}
+    private void request(JSONArray next){if(busy)return;busy=true;status.setText("동기화 중…");worker.execute(()->{JSONArray out=null;String msg="";try{out=Api.request(this,config.getString("address",""),config.getString("token",""),"/api/themes",next==null?null:new JSONObject().put("themes",next)).getJSONArray("themes");}catch(Exception e){msg=e.getMessage();}JSONArray result=out;String error=msg;runOnUiThread(()->{if(isDestroyed())return;busy=false;status.setText(error);if(result!=null){themes=result;render();}});});}
+    @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+}

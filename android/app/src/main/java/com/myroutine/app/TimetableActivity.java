@@ -1,0 +1,43 @@
+package com.myroutine.app;
+import android.app.*;
+import android.content.SharedPreferences;
+import android.os.*;
+import android.view.View;
+import android.widget.*;
+import org.json.*;
+import java.time.*;
+import java.util.concurrent.*;
+public class TimetableActivity extends Activity {
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private SharedPreferences config;private EditText title,professor,place,memo,year;private Spinner semester,period;private Button first,last,start,end,save;private LinearLayout list;
+    private TextView status;private final CheckBox[] days=new CheckBox[7];private LocalDate begin,finish;private int from=540,to=615;private String editing=null;private boolean busy=false,restoring=false;
+    private static final String[] NAMES={"월","화","수","목","금","토","일"};
+    @Override public void onCreate(Bundle b){super.onCreate(b);config=getSharedPreferences("config",MODE_PRIVATE);ScrollView sc=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(1);sc.addView(root);setContentView(sc);RoutineUi.screen(this,sc,root);
+        RoutineUi.label(root,"대학 시간표",28);RoutineUi.button(root,"뒤로").setOnClickListener(v->finish());title=field(root,"과목명");professor=field(root,"교수명");place=field(root,"장소");
+        year=field(root,"학년도");year.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);year.setText(String.valueOf(LocalDate.now(DeadlineDay.KST).getYear()));
+        semester=spinner(root,new String[]{"1학기","하계 계절학기","2학기","동계 계절학기","기존 기간 / 직접 입력"});
+        first=RoutineUi.button(root,"개강일");last=RoutineUi.button(root,"종강일");first.setOnClickListener(v->pickDate(true));last.setOnClickListener(v->pickDate(false));
+        LinearLayout row=new LinearLayout(this);root.addView(row);for(int i=0;i<7;i++){days[i]=new CheckBox(this);days[i].setText(NAMES[i]);row.addView(days[i],new LinearLayout.LayoutParams(0,-2,1));}
+        RoutineUi.label(root,"교시",16);period=spinner(root,new String[]{"1교시 09:00–10:15","2교시 10:30–11:45","3교시 12:00–13:15","4교시 13:30–14:45","5교시 15:00–16:15","6교시 16:30–17:45","직접 입력"});
+        start=RoutineUi.button(root,"시작");end=RoutineUi.button(root,"종료");start.setOnClickListener(v->pickTime(true));end.setOnClickListener(v->pickTime(false));memo=field(root,"메모 (좌석 등)");memo.setSingleLine(false);memo.setMinLines(2);
+        RoutineUi.label(root,"공부 / 수업 · 시작 시 자동 안내",14);save=RoutineUi.button(root,"수업 저장");save.setOnClickListener(v->save());RoutineUi.button(root,"새 수업").setOnClickListener(v->reset());
+        status=RoutineUi.label(root,"",14);RoutineUi.label(root,"등록된 수업",22);list=new LinearLayout(this);list.setOrientation(1);root.addView(list);
+        semester.setOnItemSelectedListener(listener(()->{if(!restoring)dates();}));period.setOnItemSelectedListener(listener(()->{if(!restoring)times();}));year.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!restoring&&s.length()==4)dates();}public void afterTextChanged(android.text.Editable e){}});
+        reset();request(null,null);}
+    private EditText field(LinearLayout r,String hint){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);RoutineUi.field(e);RoutineUi.append(r,e,4,4);return e;}
+    private Spinner spinner(LinearLayout r,String[] labels){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);RoutineUi.spinner(s);RoutineUi.append(r,s,4,4);return s;}
+    private AdapterView.OnItemSelectedListener listener(Runnable r){return new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int pos,long id){r.run();}public void onNothingSelected(AdapterView<?> p){}};}
+    private void dates(){try{int sem=semester.getSelectedItemPosition(),y=Integer.parseInt(year.getText().toString());if(y<2000||y>2099)return;if(sem<4){begin=LocalDate.of(y,sem<2?3:9,sem<2?2:1);while(begin.getDayOfWeek().getValue()>5)begin=begin.plusDays(1);boolean seasonal=sem%2==1;if(seasonal){begin=begin.plusDays(112);finish=null;period.setSelection(6);}else finish=begin.plusDays(111);}showDates();}catch(Exception ignored){}}
+    private void showDates(){int s=semester.getSelectedItemPosition();first.setText("개강: "+begin);last.setText("종강: "+(finish==null?"직접 선택":finish));first.setEnabled(s==4);last.setEnabled(s==4||s%2==1);}
+    private void pickDate(boolean isFirst){LocalDate d=isFirst?begin:finish;if(d==null)d=begin;new DatePickerDialog(this,(v,y,m,day)->{if(isFirst)begin=LocalDate.of(y,m+1,day);else finish=LocalDate.of(y,m+1,day);showDates();},d.getYear(),d.getMonthValue()-1,d.getDayOfMonth()).show();}
+    private void times(){int p=period.getSelectedItemPosition();if(semester.getSelectedItemPosition()<4&&semester.getSelectedItemPosition()%2==1&&p!=6){period.setSelection(6);return;}if(p<6){from=540+p*90;to=from+75;}showTimes();}
+    private String fmt(int n){return String.format(java.util.Locale.ROOT,"%02d:%02d",n/60,n%60);}
+    private void showTimes(){int v=period.getSelectedItemPosition()==6?View.VISIBLE:View.GONE;start.setVisibility(v);end.setVisibility(v);start.setText("시작 "+fmt(from));end.setText("종료 "+fmt(to));}
+    private void pickTime(boolean isStart){int n=isStart?from:to;new TimePickerDialog(this,(v,h,m)->{if(isStart)from=h*60+m;else to=h*60+m;showTimes();},n/60,n%60,true).show();}
+    private void reset(){editing=null;title.setText("");professor.setText("");place.setText("");memo.setText("");for(CheckBox c:days)c.setChecked(false);semester.setSelection(LocalDate.now(DeadlineDay.KST).getMonthValue()>=9?2:0);period.setSelection(0);dates();times();}
+    private void edit(JSONObject c){editing=c.optString("id");restoring=true;title.setText(c.optString("title"));professor.setText(c.optString("professor"));place.setText(c.optString("location"));memo.setText(c.optString("memo"));semester.setSelection(4);period.setSelection(6);begin=LocalDate.parse(c.optString("first_date"));finish=LocalDate.parse(c.optString("last_date"));from=c.optInt("start_min");to=c.optInt("end_min");for(int i=0;i<7;i++)days[i].setChecked((c.optInt("days")&(1<<i))!=0);restoring=false;showDates();showTimes();title.requestFocus();}
+    private void save(){try{int mask=0;for(int i=0;i<7;i++)if(days[i].isChecked())mask|=1<<i;if(title.getText().toString().trim().isEmpty()||mask==0||finish==null||finish.isBefore(begin)||from>=to)throw new IllegalArgumentException("과목명·요일·기간·시간 확인");JSONObject d=new JSONObject().put("title",title.getText().toString()).put("theme","공부 / 수업").put("professor",professor.getText().toString()).put("location",place.getText().toString()).put("memo",memo.getText().toString()).put("first_date",begin.toString()).put("last_date",finish.toString()).put("days",mask).put("start_min",from).put("end_min",to).put("priority",1);if(editing!=null)d.put("id",editing);request("/api/timetable",d);}catch(Exception e){status.setText(e.getMessage());}}
+    private void request(String path,JSONObject d){if(busy)return;busy=true;save.setEnabled(false);status.setText("동기화 중…");worker.execute(()->{JSONArray out=null;String msg="";try{String base=config.getString("address",""),key=config.getString("token","");if(path!=null)Api.request(this,base,key,path,d);out=Api.request(this,base,key,"/api/timetable",null).getJSONArray("classes");}catch(Exception e){msg=e.getMessage();}JSONArray data=out;String error=msg;runOnUiThread(()->{if(isDestroyed())return;busy=false;save.setEnabled(true);status.setText(error);if(data!=null){if(path!=null)reset();render(data);}});});}
+    private void render(JSONArray data){list.removeAllViews();for(int i=0;i<data.length();i++){JSONObject c=data.optJSONObject(i);LinearLayout card=RoutineUi.card(list);RoutineUi.label(card,c.optString("title"),20);String week="";for(int j=0;j<7;j++)if((c.optInt("days")&(1<<j))!=0)week+=NAMES[j]+" ";RoutineUi.label(card,week+fmt(c.optInt("start_min"))+" ~ "+fmt(c.optInt("end_min"))+"\n"+c.optString("first_date")+" ~ "+c.optString("last_date")+"\n"+c.optString("professor")+" · "+c.optString("location")+" · "+c.optString("memo"),14);RoutineUi.button(card,"수정").setOnClickListener(v->edit(c));RoutineUi.button(card,"삭제").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("전체 반복 수업을 삭제할까요?").setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->{try{request("/api/timetable/delete",new JSONObject().put("id",c.optString("id")));}catch(Exception e){status.setText(e.getMessage());}}).show());}}
+    @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+}
