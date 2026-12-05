@@ -25,12 +25,32 @@ public class ReminderService extends Service {
     private void syncWidget(){
         if(!running)return;
         try{
-            if(!DeadlineCache.widgetsPresent(this))return;
+            if(focusPlanReminderEnabled())checkPlanReminder();
+            if(!DeadlineCache.widgetsPresent(this)&&!DeadlineLiveWallpaper.visible())return;
             String base=config.getString("address",""),key=config.getString("token","");
             long requested=SystemClock.elapsedRealtime();
             JSONArray data=Api.request(this,base,key,"/api/deadlines",null).getJSONArray("deadlines");
             if(running)DeadlineCache.save(this,data,base,key,requested);
         }catch(Exception ignored){try{DeadlineWidget.renderAll(this);}catch(RuntimeException alsoIgnored){}}
+    }
+    private boolean focusPlanReminderEnabled(){return getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE).getBoolean("plan_reminder",false);}
+    private void checkPlanReminder(){
+        try{
+            String base=config.getString("address",""),key=config.getString("token","");
+            JSONObject p=Api.request(this,base,key,"/api/plans",null);
+            JSONObject tomorrow=p.optJSONObject("tomorrow");
+            NotificationManager nm=getSystemService(NotificationManager.class);
+            SharedPreferences fp=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
+            if(!running||!focusPlanReminderEnabled()||!base.equals(config.getString("address",""))||!key.equals(config.getString("token","")))return;
+            if(!p.optBoolean("needs_plan")||tomorrow==null){nm.cancel(95);return;}
+            String day=tomorrow.optString("day");
+            if(day.isEmpty()||day.equals(fp.getString("plan_reminded",""))||!nm.areNotificationsEnabled())return;
+            NotificationChannel ch=new NotificationChannel("plan-silent","내일 계획 확인 (무음)",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);ch.enableVibration(false);nm.createNotificationChannel(ch);
+            if(nm.getNotificationChannel("plan-silent").getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+            PendingIntent open=PendingIntent.getActivity(this,95,new Intent(this,PlanActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+            nm.notify(95,new Notification.Builder(this,"plan-silent").setSmallIcon(R.drawable.ic_bell).setContentTitle("내일 계획 확인").setContentText("내일 계획을 확정하거나 휴식일로 등록하세요.").setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build());
+            fp.edit().putString("plan_reminded",day).apply();
+        }catch(Exception ignored){}
     }
     private void poll(){if(!running)return;try{
         String base=config.getString("address",""), token=config.getString("token","");NotificationManager nm=getSystemService(NotificationManager.class);
