@@ -110,3 +110,9 @@
 - v0.10 첫 CI 47491003317 실패: 기존 1970년 기준 시간 블록 회귀 테스트 2개가 신규 계획 날짜 검증과 충돌, Android Lint WrongConstant 3개(LinearLayout 방향 상수). 날짜 허용 범위 조정 및 LinearLayout.VERTICAL 명시로 수정. 수정판 CI 47491148768에서 재검증 중.
 
 - 수정판 CI 47491148768 (c5683a6d74f630f863af3b9d8d90fc9eb451bcce): Python 32/32(4.845초), JS 검사 4페이지, WakeTime 및 DeadlineDay 검사 단계, Android compile/lint 및 APK 업로드 성공. https://github.com/overjizyday/MyRoutine/actions/runs/47491148768/artifacts/15919634898 . Android 후처리 진행 중 조회 시점. 실기기 미검증.
+
+## v0.10.1 UI 리디자인
+- 사용자 요청: 신규 기능보다 조잡한 UI 개선 우선. v0.10.1은 시각 체계 및 탐색 구조 변경, 데이터/API/알람 동작/집중 감지 및 해제 조건 유지. v0.10 실기기 결과는 미확인.
+- Android 공통 RoutineTheme/RoutineUi: 딥 그린 #172D2A, 포인트 #176B62, 밝은 배경, 48dp 이상 버튼, 필드/카드/타이포 및 여백 통일. MainActivity는 날짜/집중 상태/학사 일정 캐시/기능별 카드와 별도 서버 연결 팝업. 학사 일정 미동기화는 조회 안내, 오래된 캐시 표시.
+- 예약 알림/시간 블록/집중 설정/학사 일정/하루 계획/기상 알람의 공통 스타일, 목록 카드, 집중 홈 앱 아이콘, D-day 위젯/라이브 배경 색상 통일. 기존 시스템 설정 및 집중 종료 경로 유지.
+- 웹 4개 페이지 공통 탐색 메뉴, 반응형 카드 및 메인 2열 폼/목록. 기존 JS 동작과 API 유지. 서버 버전 0.10.1, APK versionCode 12. 서버 재시작 및 APK 교체 필요. 실제 갤럭시/브라우저 화면 캡처 및 조작 검증은 미실시.
