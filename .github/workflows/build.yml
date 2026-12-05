@@ -58,8 +58,25 @@ jobs:
           mkdir -p /tmp/deadline-tests
           javac -d /tmp/deadline-tests android/app/src/main/java/com/myroutine/app/DeadlineDay.java android/tests/DeadlineDayTest.java
           java -cp /tmp/deadline-tests com.myroutine.app.DeadlineDayTest
-      - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Build and lint APK
         working-directory: android
+        env:
+          MYROUTINE_KEYSTORE_B64: ${{ secrets.MYROUTINE_KEYSTORE_B64 }}
+          MYROUTINE_STORE_PASSWORD: ${{ secrets.MYROUTINE_STORE_PASSWORD }}
+          MYROUTINE_KEY_ALIAS: ${{ secrets.MYROUTINE_KEY_ALIAS }}
+          MYROUTINE_KEY_PASSWORD: ${{ secrets.MYROUTINE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -n "$MYROUTINE_KEYSTORE_B64" ]; then
+            test -n "$MYROUTINE_STORE_PASSWORD" && test -n "$MYROUTINE_KEY_ALIAS" && test -n "$MYROUTINE_KEY_PASSWORD"
+            export MYROUTINE_KEYSTORE="$RUNNER_TEMP/myroutine-signing.jks"
+            trap 'rm -f "$MYROUTINE_KEYSTORE"' EXIT
+            umask 077
+            printf '%s' "$MYROUTINE_KEYSTORE_B64" | base64 --decode > "$MYROUTINE_KEYSTORE"
+          else
+            echo "::warning::No persistent signing key; debug APK might not update an installed APK."
+          fi
+          gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Name APK by app version
         id: apk
         shell: bash

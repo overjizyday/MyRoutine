@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.1: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.2: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -12,6 +12,13 @@ HTML = Path(__file__).with_name('index.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
 DEADLINES = Path(__file__).with_name('deadlines.html')
 PLANS = Path(__file__).with_name('plans.html')
+
+DEFAULT_THEMES=[{'name':'공부','children':['수업','전공','영어']},
+    {'name':'자기관리','children':['청결','운동','건강']},
+    {'name':'교류','children':['동아리','팀플','친구 모임','생일']},
+    {'name':'스포츠','children':[]},
+    {'name':'행정','children':['등록금','서류','신청']},
+    {'name':'기타','children':[]}]
 
 class Store:
     def __init__(self, path):
@@ -38,7 +45,14 @@ class Store:
                 offsets TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS daily_plans(
                 day TEXT PRIMARY KEY, items TEXT NOT NULL, confirmed INTEGER NOT NULL,
-                updated INTEGER NOT NULL);''')
+                updated INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS routine_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS class_exceptions(class_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(class_id,day));''')
+            columns={r['name'] for r in db.execute('PRAGMA table_info(timetable)')}
+            for name in ('professor','location','memo'):
+                if name not in columns:
+                    db.execute("ALTER TABLE timetable ADD COLUMN "+name+" TEXT NOT NULL DEFAULT ''")
+            db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -69,11 +83,13 @@ class Store:
             else:
                 changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,block_id)).rowcount
                 if not changed: return None
+                db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
         return block_id
     def delete_block(self,block_id):
         with self.db() as db:
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
             return db.execute('DELETE FROM time_blocks WHERE id=?',(block_id,)).rowcount>0
-    def save_class(self, title, theme, first_date, last_date, days, start_min, end_min, priority=0, class_id=None):
+    def save_class(self, title, theme, first_date, last_date, days, start_min, end_min, priority=0, class_id=None, professor=None, location=None, memo=None):
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('과목명은 1~100자')
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(first_date,str) or not isinstance(last_date,str): raise ValueError('학기 날짜 필요')
@@ -84,16 +100,33 @@ class Store:
         if type(start_min) is not int or type(end_min) is not int or not 0<=start_min<end_min<1440: raise ValueError('같은 날의 시작/종료 시각 확인')
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if class_id is not None and (not isinstance(class_id,str) or not class_id): raise ValueError('id 필요')
-        values=(title.strip(),theme.strip(),first_date,last_date,days,start_min,end_min,priority)
+        # Older clients omit new metadata when editing an existing class.
+        if class_id is not None and (professor is None or location is None or memo is None):
+            with self.db() as db:
+                old=db.execute('SELECT professor,location,memo FROM timetable WHERE id=?',(class_id,)).fetchone()
+            if old:
+                professor=old['professor'] if professor is None else professor
+                location=old['location'] if location is None else location
+                memo=old['memo'] if memo is None else memo
+        professor='' if professor is None else professor
+        location='' if location is None else location
+        memo='' if memo is None else memo
+        for value,limit in ((professor,100),(location,100),(memo,1000)):
+            if not isinstance(value,str) or len(value)>limit: raise ValueError('수업 정보 길이 확인')
+        values=(title.strip(),theme.strip(),first_date,last_date,days,start_min,end_min,priority,professor.strip(),location.strip(),memo)
         with self.db() as db:
             if class_id is None:
                 class_id=uuid.uuid4().hex
-                db.execute('INSERT INTO timetable VALUES(?,?,?,?,?,?,?,?,?)',(class_id,*values))
-            elif not db.execute('UPDATE timetable SET title=?,theme=?,first_date=?,last_date=?,days=?,start_min=?,end_min=?,priority=? WHERE id=?',(*values,class_id)).rowcount:
+                db.execute('INSERT INTO timetable(id,title,theme,first_date,last_date,days,start_min,end_min,priority,professor,location,memo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(class_id,*values))
+            elif not db.execute('UPDATE timetable SET title=?,theme=?,first_date=?,last_date=?,days=?,start_min=?,end_min=?,priority=?,professor=?,location=?,memo=? WHERE id=?',(*values,class_id)).rowcount:
                 return None
+            else:
+                db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('class:'+class_id,))
         return class_id
     def delete_class(self,class_id):
         with self.db() as db:
+            db.execute('DELETE FROM class_exceptions WHERE class_id=?',(class_id,))
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('class:'+class_id,))
             return db.execute('DELETE FROM timetable WHERE id=?',(class_id,)).rowcount>0
     def classes(self):
         with self.db() as db:
@@ -102,12 +135,75 @@ class Store:
         local=datetime.fromtimestamp(now,KST); day=local.date().isoformat()
         midnight=int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp())
         result=[]
+        exceptions=self.class_exceptions()
         for c in self.classes():
-            if c['first_date']<=day<=c['last_date'] and c['days'] & (1<<local.weekday()):
+            if c['first_date']<=day<=c['last_date'] and c['days'] & (1<<local.weekday()) and (c['id'],day) not in exceptions:
                 start=midnight+c['start_min']*60; end=midnight+c['end_min']*60
                 if start<=now<end:
                     result.append({**c,'id':'class:'+c['id'],'source':'timetable','occurrence_start':start,'occurrence_end':end})
         return result
+    def themes(self):
+        with self.db() as db:
+            return json.loads(db.execute("SELECT value FROM routine_settings WHERE key='themes'").fetchone()[0])
+    def save_themes(self, themes):
+        if not isinstance(themes,list) or not 1<=len(themes)<=30: raise ValueError('대테마 1~30개')
+        seen=set()
+        for t in themes:
+            if not isinstance(t,dict): raise ValueError('테마 형식 확인')
+            name=t.get('name'); children=t.get('children')
+            if not isinstance(name,str) or not name.strip() or len(name)>20 or '/' in name or name in seen: raise ValueError('대테마 이름 확인')
+            if not isinstance(children,list) or len(children)>30: raise ValueError('소테마 형식 확인')
+            if any(not isinstance(c,str) or not c.strip() or '/' in c or len(c)>17 for c in children) or len(set(children))!=len(children): raise ValueError('소테마 이름 확인')
+            seen.add(name)
+        with self.db() as db:
+            db.execute("UPDATE routine_settings SET value=? WHERE key='themes'",(json.dumps(themes,ensure_ascii=False),))
+    def class_exceptions(self):
+        with self.db() as db:
+            return {(r['class_id'],r['day']) for r in db.execute('SELECT * FROM class_exceptions')}
+    def skip_class(self, cid, day, skip):
+        self.plan_date(day)
+        if not isinstance(cid,str) or type(skip) is not bool: raise ValueError('수업 및 날짜 확인')
+        with self.db() as db:
+            if not db.execute('SELECT 1 FROM timetable WHERE id=?',(cid,)).fetchone(): raise ValueError('없는 수업')
+            if skip:
+                db.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(cid,day))
+                lo=int(datetime.combine(date.fromisoformat(day),datetime.min.time(),KST).timestamp())
+                db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL AND due>=? AND due<?',('class:'+cid,lo,lo+86400))
+            else: db.execute('DELETE FROM class_exceptions WHERE class_id=? AND day=?',(cid,day))
+    @staticmethod
+    def block_starts(b, lo, hi):
+        start=b['start_at']; repeat=b['repeat']
+        if repeat=='once':
+            if lo<=start<hi: yield start
+            return
+        step=604800 if repeat=='weekly' else 86400
+        start+=max(0,(lo-start+step-1)//step)*step
+        while start<hi:
+            if repeat!='weekdays' or datetime.fromtimestamp(start,KST).weekday()<5: yield start
+            start+=step
+    def agenda(self, day):
+        d=self.plan_date(day)
+        lo=int(datetime.combine(d,datetime.min.time(),KST).timestamp()); hi=lo+86400
+        rows=[]
+        def add(source,id,title,theme,start,end,**extra):
+            rows.append(dict(source=source,id=id,title=title,theme=theme,start=start,end=end,**extra))
+        with self.db() as db:
+            for b in db.execute('SELECT * FROM time_blocks'):
+                for start in self.block_starts(b,lo-b['duration']+1,hi):
+                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'])
+            for c in db.execute('SELECT * FROM timetable'):
+                if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
+                    skipped=bool(db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone())
+                    add('class',c['id'],c['title'],'공부 / 수업',lo+c['start_min']*60,lo+c['end_min']*60,professor=c['professor'],location=c['location'],memo=c['memo'],skipped=skipped)
+            for item in db.execute('SELECT * FROM deadlines WHERE due>=? AND due<? AND done=0',(lo,hi)):
+                add('deadline',item['id'],item['title'],'마감',item['due'],item['due'])
+            for item in db.execute('SELECT * FROM schedules WHERE active=1'):
+                due=item['next_at']; step=item['period']
+                if step: due+=max(0,(lo-due+step-1)//step)*step
+                if lo<=due<hi: add('reminder',item['id'],item['title'],'기존 알림',due,due)
+        for i,p in enumerate(self.plan(day)['items']):
+            add('plan',str(i),p['title'],'하루 계획',lo+p['start']*60,lo+p['end']*60)
+        return {'day':day,'items':sorted(rows,key=lambda r:(r['start'],r['end'],r['title'])),'server_time':int(time.time())}
     @staticmethod
     def occurrence(block,now):
         start=block['start_at']; repeat=block['repeat']
@@ -249,6 +345,19 @@ class Store:
                         title=f"{self.deadline_label(offset)} · {item['title']}"
                         body=(item['course']+' · ' if item['course'] else '')+datetime.fromtimestamp(item['due'],KST).strftime('%Y-%m-%d %H:%M KST')
                         db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,sid,title,body,due))
+            # Existing notification IDs remain stable; one start notice per occurrence.
+            for b in db.execute('SELECT * FROM time_blocks').fetchall():
+                for due in self.block_starts(b,now-EXPIRY,now+1):
+                    sid='block:'+b['id']
+                    eid=hashlib.sha256(f"{sid}:{due}".encode()).hexdigest()
+                    db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,sid,b['title'],b['theme']+' · 일정 시작',due))
+            for c in db.execute('SELECT * FROM timetable').fetchall():
+                for day in {datetime.fromtimestamp(now,KST).date(),datetime.fromtimestamp(now-EXPIRY,KST).date()}:
+                    ds=day.isoformat()
+                    due=int(datetime.combine(day,datetime.min.time(),KST).timestamp())+c['start_min']*60
+                    if c['first_date']<=ds<=c['last_date'] and c['days']&(1<<day.weekday()) and now-EXPIRY<=due<=now and not db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],ds)).fetchone():
+                        sid='class:'+c['id']; eid=hashlib.sha256(f"{sid}:{due}".encode()).hexdigest()
+                        db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,sid,c['title'],'수업 시작 · '+c['location'],due))
             db.execute('DELETE FROM deliveries WHERE due<?',(now-7*86400,))
     def pending(self, now=None):
         now=int(time.time()) if now is None else now
@@ -301,14 +410,21 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
                 if path=='/api/plans': return self.respond(200,s.plan_status())
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
-                if path=='/api/timetable': return self.respond(200,{'classes':s.classes()})
+                if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
                 if path=='/api/blocks': return self.respond(200,s.blocks())
-                if path=='/api/health': return self.respond(200,{'version':'0.10.1','time':int(time.time())})
+                if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
+                if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
+                if path=='/api/health': return self.respond(200,{'version':'0.10.2','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/themes':
+                    s.save_themes(data.get('themes')); return self.respond(200,{'themes':s.themes()})
+                if path=='/api/agenda': return self.respond(200,s.agenda(data.get('day')))
+                if path=='/api/timetable/skip':
+                    s.skip_class(data.get('id'),data.get('day'),data.get('skip')); return self.respond(200,{'ok':True})
                 if path=='/api/plans':
                     s.save_plan(data.get('day'),data.get('items'),data.get('confirmed'))
                     return self.respond(200,s.plan(data['day']))
@@ -321,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok=s.finish_deadline(data['id'],data.get('done')) if path.endswith('/done') else s.delete_deadline(data['id'])
                     return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/timetable':
-                    cid=s.save_class(data.get('title'),data.get('theme'),data.get('first_date'),data.get('last_date'),data.get('days'),data.get('start_min'),data.get('end_min'),data.get('priority',0),data.get('id'))
+                    cid=s.save_class(data.get('title'),data.get('theme'),data.get('first_date'),data.get('last_date'),data.get('days'),data.get('start_min'),data.get('end_min'),data.get('priority',0),data.get('id'),data.get('professor'),data.get('location'),data.get('memo'))
                     return self.respond(200 if data.get('id') else 201,{'id':cid}) if cid else self.respond(404,{'error':'없는 수업'})
                 if path=='/api/timetable/delete':
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')
@@ -379,7 +495,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.1 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.2 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()

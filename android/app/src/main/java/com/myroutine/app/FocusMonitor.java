@@ -83,7 +83,7 @@ final class FocusMonitor {
                 JSONObject night=settings.getBoolean("night_enabled",false)&&plan!=null?plan.optJSONObject("night"):null;
                 boolean isNight=night!=null;
                 if(isNight)block=night;
-                if(block==null||(!isNight&&("timetable".equals(block.optString("source"))||!theme.equals(block.optString("theme"))))){clear("선택한 테마 시간 대기 중",true);return;}
+                if(block==null||(!isNight&&("timetable".equals(block.optString("source"))||!(theme.equals(block.optString("theme"))||block.optString("theme").startsWith(theme+" / "))))){clear("선택한 테마 시간 대기 중",true);return;}
                 long serverTime=response.optLong("server_time",0),finish=block.optLong("occurrence_end",0);
                 long remaining=finish-serverTime;
                 if(serverTime<=0||remaining<=0||remaining>86400){clear("시간 정보 오류 · 집중 모드 해제",true);return;}
