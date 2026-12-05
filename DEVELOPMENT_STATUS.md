@@ -118,3 +118,5 @@
 - 웹 4개 페이지 공통 탐색 메뉴, 반응형 카드 및 메인 2열 폼/목록. 기존 JS 동작과 API 유지. 서버 버전 0.10.1, APK versionCode 12. 서버 재시작 및 APK 교체 필요. 실제 갤럭시/브라우저 화면 캡처 및 조작 검증은 미실시.
 
 - 첫 UI 빌드 CI 47492114483: 서버 32/32, JS 검사, Java 계산 검사 통과. Android Lint NewApi 오류(windowLightNavigationBar API 27, 앱 minSdk 26). 해당 속성 제거 및 어두운 내비게이션 바로 대비 유지. 수정 CI 47492292300에서 재검증.
+
+- 두 번째 UI CI 47492292300: 서버/JS 및 Java 계산 통과, Android Lint WrongConstant(글꼴 스타일에 숫자 0 사용) 실패. FocusOverlay 및 RoutineUi의 Typeface.NORMAL 명시로 수정. 최종 검사 CI 47492415112.
