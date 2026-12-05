@@ -43,7 +43,7 @@ public class ScheduleActivity extends Activity {
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(pad,pad,pad,pad);
-        scroll.addView(root);setContentView(scroll);
+        scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){
             scroll.setOnApplyWindowInsetsListener((view,insets)->{
                 Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
@@ -65,7 +65,7 @@ public class ScheduleActivity extends Activity {
         repeat=new Spinner(this);
         ArrayAdapter<String> options=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"한 번","매일","매주","분 간격"});
         options.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        repeat.setAdapter(options);root.addView(repeat);
+        repeat.setAdapter(options);RoutineUi.spinner(repeat);RoutineUi.append(root,repeat,4,6);
         interval=field(root,"반복 간격 (분, 1~10080)",5,true);
         interval.setInputType(InputType.TYPE_CLASS_NUMBER);interval.setText("30");
         repeat.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
@@ -83,14 +83,14 @@ public class ScheduleActivity extends Activity {
         refresh.setOnClickListener(v->load());load();
     }
     private TextView label(LinearLayout parent,String text,int size){
-        TextView t=new TextView(this);t.setText(text);t.setTextSize(size);parent.addView(t);return t;
+        return RoutineUi.label(parent,text,size);
     }
     private Button button(LinearLayout parent,String text){
-        Button b=new Button(this);b.setText(text);parent.addView(b);return b;
+        return RoutineUi.button(parent,text);
     }
     private EditText field(LinearLayout parent,String hint,int max,boolean single){
         EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(single);
-        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});parent.addView(e);return e;
+        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});RoutineUi.field(e);RoutineUi.append(parent,e,4,6);return e;
     }
     private void updateDate(){date.setText("날짜: "+due.toLocalDate());time.setText("시간: "+due.toLocalTime());}
     private void create(boolean now){
@@ -154,11 +154,11 @@ public class ScheduleActivity extends Activity {
             String id=s.optString("id");boolean active=s.optInt("active")==1;
             int seconds=s.optInt("period");
             String when=Instant.ofEpochSecond(s.optLong("next_at")).atZone(KST).format(FORMAT);
-            label(schedules,s.optString("title"),18);
-            if(!s.optString("body").isEmpty())label(schedules,s.optString("body"),15);
-            label(schedules,(active?"다음: ":"종료: ")+when+(seconds>0?" · "+seconds/60+"분 반복":""),14);
+            LinearLayout card=RoutineUi.card(schedules);label(card,s.optString("title"),18);
+            if(!s.optString("body").isEmpty())label(card,s.optString("body"),15);
+            label(card,(active?"다음: ":"종료: ")+when+(seconds>0?" · "+seconds/60+"분 반복":""),14);
             if(active||pending.contains(id)){
-                Button cancel=button(schedules,"이 일정 취소");
+                Button cancel=button(card,"이 일정 취소");
                 cancel.setOnClickListener(v->{if(busy)return;new AlertDialog.Builder(this)
                     .setMessage(s.optString("title")+" 일정을 취소할까요?")
                     .setNegativeButton("아니오",null).setPositiveButton("취소 확인",(d,w)->{
