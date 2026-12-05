@@ -153,7 +153,7 @@ public class DeadlineActivity extends Activity {
             JSONArray data=null;String message="조회 완료";boolean changed=false;
             try{
                 if(change!=null){Api.request(this,base,key,path,change);changed=true;message="변경 완료";}
-                data=Api.request(this,base,key,"/api/deadlines",null).getJSONArray("deadlines");DeadlineCache.save(this,data,base,key);
+                long requested=SystemClock.elapsedRealtime();data=Api.request(this,base,key,"/api/deadlines",null).getJSONArray("deadlines");DeadlineCache.save(this,data,base,key,requested);
             }catch(Exception e){message=(changed?"변경 완료, 조회 실패: ":change!=null?"변경 결과 미확인 · 새로고침 후 확인: ":"조회 실패: ")+e.getMessage();}
             JSONArray output=data;String result=message;
             runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;refresh.setEnabled(true);add.setEnabled(true);status.setText(result);
