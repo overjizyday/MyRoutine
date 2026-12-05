@@ -36,7 +36,7 @@ public class DeadlineLiveWallpaper extends WallpaperService {
                 try{
                     c=getSurfaceHolder().lockCanvas();
                     if(c!=null){
-                        c.drawColor(Color.rgb(22,35,54));
+                        c.drawColor(Color.rgb(23,45,42));
                         if(item!=null){
                             image=DeadlineWallpaper.make(item,now);
                             float scale=Math.min((float)c.getWidth()/image.getWidth(),(float)c.getHeight()/image.getHeight());
