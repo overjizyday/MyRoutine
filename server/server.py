@@ -1,4 +1,4 @@
-"""MyRoutine v0.10: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.1: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -303,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes()})
                 if path=='/api/blocks': return self.respond(200,s.blocks())
-                if path=='/api/health': return self.respond(200,{'version':'0.10','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.1','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
@@ -379,7 +379,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.1 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
