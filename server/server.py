@@ -124,7 +124,7 @@ class Store:
     def plan_date(day):
         if not isinstance(day,str): raise ValueError('날짜 필요')
         d=date.fromisoformat(day)
-        if d.isoformat()!=day or not date(2000,1,1)<=d<=date(2100,1,1): raise ValueError('날짜 확인')
+        if d.isoformat()!=day or not date(1970,1,1)<=d<=date(2101,1,1): raise ValueError('날짜 확인')
         return d
     def save_plan(self,day,items,confirmed):
         self.plan_date(day)
