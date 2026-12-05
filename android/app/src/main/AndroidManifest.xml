@@ -19,7 +19,7 @@
         <intent><action android:name="android.intent.action.DIAL" /></intent>
         <intent><action android:name="android.settings.SETTINGS" /></intent>
     </queries>
-    <application android:label="MyRoutine" android:icon="@drawable/ic_bell" android:theme="@style/RoutineTheme" android:allowBackup="false" android:usesCleartextTraffic="true">
+    <application android:name=".RoutineApplication" android:label="MyRoutine" android:icon="@drawable/ic_bell" android:theme="@style/RoutineTheme" android:allowBackup="false" android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>

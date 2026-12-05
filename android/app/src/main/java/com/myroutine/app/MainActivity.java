@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
     private void drawer(){
         String[] labels={"오늘의 일정","대학 시간표","학사 일정 / D-day","하루 계획","반복 일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정"};
         Dialog drawer=new Dialog(this);ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);int pad=RoutineUi.dp(this,16);panel.setPadding(pad,pad,pad,pad);panel.setBackgroundColor(RoutineUi.BG);
-        RoutineUi.label(panel,"MyRoutine",27);RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);
+        RoutineUi.label(panel,"MyRoutine",27);RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);RoutineUi.label(panel,SettingsSync.status(),13);
         RoutineUi.button(panel,"닫기").setOnClickListener(v->drawer.dismiss());
         drawer.setContentView(scroll);
         for(int i=0;i<labels.length;i++){final int w=i;RoutineUi.button(panel,labels[i]).setOnClickListener(v->{drawer.dismiss();
@@ -116,10 +116,11 @@ public class MainActivity extends Activity {
         worker.execute(()->{try{Api.request(this,base,key,"/api/timetable/skip",new JSONObject().put("id",x.optString("id")).put("day",day.toString()).put("skip",!x.optBoolean("skipped")));runOnUiThread(()->{if(!isDestroyed())loadAgenda();});}catch(Exception e){runOnUiThread(()->{if(!isDestroyed())agendaStatus.setText("변경 실패: "+e.getMessage());});}});
     }
     private void loadAgenda(){
-        lastLoad=System.currentTimeMillis();String base=prefs.getString("address",""),key=prefs.getString("token","");
+        SettingsSync.request();lastLoad=System.currentTimeMillis();String base=prefs.getString("address",""),key=prefs.getString("token","");
         if(base.isEmpty()||key.isEmpty()){agendaStatus.setText("메뉴에서 서버를 연결하세요.");return;}
         int id=++requestId;String day=selected.toString();loading=true;agendaStatus.setText("일정 동기화 중…");
         worker.execute(()->{JSONArray data=null;String error="";try{data=Api.request(this,base,key,"/api/agenda",new JSONObject().put("day",day)).getJSONArray("items");}catch(Exception e){error=e.getMessage();}
+            if(data!=null){try{long requested=SystemClock.elapsedRealtime();JSONArray deadlines=Api.request(this,base,key,"/api/deadlines",null).getJSONArray("deadlines");DeadlineCache.save(this,deadlines,base,key,requested);}catch(Exception ignored){}}
             JSONArray out=data;String err=error;runOnUiThread(()->{if(isDestroyed()||id!=requestId)return;loading=false;if(out!=null){items=out;agendaStatus.setText("");renderAgenda();renderCurrent();}else agendaStatus.setText("동기화 실패: "+err);});});
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}

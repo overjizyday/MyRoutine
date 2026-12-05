@@ -38,3 +38,21 @@ class Routine102Test(unittest.TestCase):
             s.save_class('수정','공부 / 수업','2027-03-02','2027-06-21',2,540,615,1,'old')
             c=Store(p).classes()[0]
             self.assertEqual((c['professor'],c['location'],c['memo']),('교수','장소','좌석'))
+
+    def test_settings_merge_restore_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'data.sqlite3'
+            s=Store(p)
+            self.assertEqual(s.app_settings(),{})
+            s.save_app_settings({'focus.theme':'공부','wake.hour':8},{'wake.minute':15})
+            self.assertEqual(Store(p).app_settings(),{'focus.theme':'공부','wake.hour':8,'wake.minute':15})
+            # A new installation must not replace previously saved settings with defaults.
+            result=s.save_app_settings({}, {'wake.hour':7,'wake.minute':0,'ui.last_theme':'기타'})
+            self.assertEqual(result['wake.hour'],8)
+            self.assertEqual(result['wake.minute'],15)
+            s.save_app_settings({'wake.hour':9},{})
+            self.assertEqual(s.app_settings()['focus.theme'],'공부')
+            for invalid in ({'token':'secret'},{'wake.hour':24},{'focus.enabled':1},{'focus.allowed':['a','a']}):
+                with self.assertRaises(ValueError):
+                    s.save_app_settings(invalid,{})
+            self.assertEqual(s.app_settings()['wake.hour'],9)

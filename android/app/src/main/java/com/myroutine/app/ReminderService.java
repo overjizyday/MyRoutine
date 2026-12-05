@@ -24,6 +24,7 @@ public class ReminderService extends Service {
     private void state(String s){if(!running)return;config.edit().putString("status",s).apply();getSystemService(NotificationManager.class).notify(1,ongoing(s));}
     private void syncWidget(){
         if(!running)return;
+        SettingsSync.request();
         try{
             if(focusPlanReminderEnabled())checkPlanReminder();else getSystemService(NotificationManager.class).cancel(95);
             if(!DeadlineCache.widgetsPresent(this)&&!DeadlineLiveWallpaper.active())return;

@@ -35,12 +35,12 @@ final class DeadlineCache {
         DeadlineWidget.renderAll(c);
     }
     static synchronized void select(Context c,String id){
-        SharedPreferences p=prefs(c);if(identity(c).equals(p.getString("identity","")))p.edit().putString("selected",id).apply();
+        SharedPreferences p=prefs(c);if(identity(c).equals(p.getString("identity",""))){p.edit().putString("selected",id).apply();c.getSharedPreferences("config",Context.MODE_PRIVATE).edit().putString("deadlineSelection",id).apply();}
         DeadlineWidget.renderAll(c);
     }
     static boolean valid(Context c){return identity(c).equals(prefs(c).getString("identity",""));}
     static long synced(Context c){return valid(c)?prefs(c).getLong("synced",0):0;}
-    static String selected(Context c){return valid(c)?prefs(c).getString("selected",""):"";}
+    static String selected(Context c){return valid(c)?c.getSharedPreferences("config",Context.MODE_PRIVATE).getString("deadlineSelection",prefs(c).getString("selected","")):"";}
     static JSONObject item(Context c,long now){
         if(!valid(c))return null;
         try{

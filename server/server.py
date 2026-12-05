@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.2: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.3: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -142,6 +142,32 @@ class Store:
                 if start<=now<end:
                     result.append({**c,'id':'class:'+c['id'],'source':'timetable','occurrence_start':start,'occurrence_end':end})
         return result
+    @staticmethod
+    def validate_app_settings(values):
+        if not isinstance(values,dict): raise ValueError('설정 형식 확인')
+        bools={'focus.enabled','focus.night_enabled','focus.plan_reminder','wake.enabled'}
+        ints={'wake.hour':(0,23),'wake.minute':(0,59),'wake.days':(0,127),'wake.volume':(10,70),'wake.once_at':(0,4102444800000)}
+        strings={'focus.theme':40,'ui.last_theme':40,'ui.deadline_selection':100}
+        for k,v in values.items():
+            if k in bools and type(v) is bool: continue
+            if k in ints and type(v) is int and ints[k][0]<=v<=ints[k][1]: continue
+            if k in strings and isinstance(v,str) and len(v)<=strings[k]: continue
+            if k=='focus.allowed' and isinstance(v,list) and len(v)<=200 and all(isinstance(x,str) and 0<len(x)<=200 for x in v) and len(set(v))==len(v): continue
+            raise ValueError('지원하지 않거나 잘못된 설정')
+    def app_settings(self):
+        with self.db() as db:
+            row=db.execute("SELECT value FROM routine_settings WHERE key='app_settings'").fetchone()
+            return json.loads(row[0]) if row else {}
+    def save_app_settings(self,values,seed):
+        self.validate_app_settings(values); self.validate_app_settings(seed)
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute("SELECT value FROM routine_settings WHERE key='app_settings'").fetchone()
+            current=json.loads(row[0]) if row else {}
+            for k,v in seed.items(): current.setdefault(k,v)
+            current.update(values)
+            db.execute("INSERT INTO routine_settings VALUES('app_settings',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(current,ensure_ascii=False),))
+            return current
     def themes(self):
         with self.db() as db:
             return json.loads(db.execute("SELECT value FROM routine_settings WHERE key='themes'").fetchone()[0])
@@ -413,13 +439,16 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
                 if path=='/api/blocks': return self.respond(200,s.blocks())
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
+                if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.2','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.3','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/app-settings':
+                    return self.respond(200,{'settings':s.save_app_settings(data.get('values',{}),data.get('seed',{}))})
                 if path=='/api/themes':
                     s.save_themes(data.get('themes')); return self.respond(200,{'themes':s.themes()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(data.get('day')))
@@ -495,7 +524,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.2 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.3 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
