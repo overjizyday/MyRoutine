@@ -90,3 +90,5 @@
 - 선택형 D-n 알림(0~365일, 최대 10개, 기본 없음)은 해당 KST 날짜 09:00 또는 더 이른 당일 마감 시각에 기존 수신 방식으로 발송. 완료/삭제/수정 시 미수신 항목 정리. 기존 알림 채널 설정에 따라 소리 발생 가능. 독립 음악 알람과 별개.
 - PC /deadlines 화면에 분류/완료 필터, 등록/수정/삭제, D-day 및 완료 처리. 본폰 DeadlineActivity에서 조회/분류/완료 처리. 본폰 추가·편집·삭제 및 홈 위젯/배경화면은 후속 작업. 서버 및 APK 동시 업데이트 필요.
 - 자동 검사와 실제 브라우저/기기 검증 결과 별도 기록. v0.8 versionCode 9.
+
+- v0.8 CI 47478824773 (42683f20fe2fe646b13e2280d1daf49c040398b7): Python 28/28(4.258초), 웹 JS 검사, 기존 Java 알람 시각 계산 검사, Android compile/lint, APK 업로드 성공. https://github.com/overjizyday/MyRoutine/actions/runs/47478824773/artifacts/15915293127 . Android 후처리 진행 중 조회 시점. 브라우저 및 기기 UI 미검증.
