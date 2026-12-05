@@ -24,8 +24,8 @@ public class MainActivity extends Activity {
             });
             scroll.requestApplyInsets();
         }
-        TextView title=new TextView(this);title.setText("MyRoutine v0.8");title.setTextSize(28);layout.addView(title);
-        TextView desc=new TextView(this);desc.setText("Tailscale 개인 알림 수신기\n공기계 서버 주소와 인증 키를 입력하세요.");layout.addView(desc);
+        TextView title=new TextView(this);title.setText("MyRoutine v0.9");title.setTextSize(28);layout.addView(title);
+        TextView desc=new TextView(this);desc.setText("Tailscale 개인 알림 수신기\n크롬북 또는 개인 서버 주소와 인증 키를 입력하세요.");layout.addView(desc);
         address=new EditText(this);address.setSingleLine(true);address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);address.setHint("http://100.x.x.x:8765");address.setText(prefs.getString("address",""));layout.addView(address);
         token=new EditText(this);token.setSingleLine(true);token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("token.txt 인증 키");token.setText(prefs.getString("token",""));layout.addView(token);
         Button start=new Button(this);start.setText("저장 및 수신 시작");layout.addView(start);start.setOnClickListener(v->startReception());
@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
         TextView note=new TextView(this);note.setText("수신 중에는 상시 알림이 표시됩니다. Tailscale을 연결하고 배터리 제한을 해제하세요. 강제 종료·재부팅 후에는 앱을 다시 열어 수신을 시작하세요. 절전 시 수신이 지연될 수 있습니다.");layout.addView(note);
     }
     private void startReception(){try{String base=Api.validate(address.getText().toString()),key=token.getText().toString().trim();if(!key.matches("[a-fA-F0-9]{64}"))throw new IllegalArgumentException("64자리 서버 인증 키를 입력하세요");
-        prefs.edit().putString("address",base).putString("token",key).putString("status","연결 중…").commit();
+        prefs.edit().putString("address",base).putString("token",key).putString("status","연결 중…").commit();DeadlineWidget.renderAll(this);
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);return;}
         launch();
     }catch(Exception e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}}
