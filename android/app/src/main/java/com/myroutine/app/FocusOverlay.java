@@ -125,11 +125,11 @@ final class FocusOverlay {
         LinearLayout layout=new LinearLayout(context);layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER_HORIZONTAL);int pad=(int)(24*context.getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);layout.setBackgroundColor(Color.rgb(23,45,42));layout.setClickable(true);
-        TextView title=new TextView(context);title.setText("집중 시간");title.setTextSize(30);title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));title.setTextColor(Color.WHITE);
+        TextView title=new TextView(context);title.setText("집중 시간");title.setTextSize(30);title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);layout.addView(title);
         TextView note=new TextView(context);note.setText("MYROUTINE  /  허용 앱 실행");
         note.setTextSize(16);note.setTextColor(Color.WHITE);note.setGravity(Gravity.CENTER);layout.addView(note);
-        remaining=new TextView(context);remaining.setTextSize(30);remaining.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));remaining.setTextColor(Color.WHITE);RoutineUi.append(layout,remaining,14,18);remaining.setGravity(Gravity.CENTER);
+        remaining=new TextView(context);remaining.setTextSize(30);remaining.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));remaining.setTextColor(Color.WHITE);RoutineUi.append(layout,remaining,14,18);remaining.setGravity(Gravity.CENTER);
         ScrollView scroll=new ScrollView(context);LinearLayout apps=new LinearLayout(context);
         apps.setOrientation(LinearLayout.VERTICAL);scroll.addView(apps);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         PackageManager pm=context.getPackageManager();
