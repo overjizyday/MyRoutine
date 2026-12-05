@@ -25,9 +25,9 @@ public class PlanActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);
-        root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);
+        root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});scroll.requestApplyInsets();}
-        label(root,"하루 계획 · v0.10",26);button(root,"뒤로").setOnClickListener(v->finish());
+        label(root,"하루 계획",26);button(root,"뒤로").setOnClickListener(v->finish());
         summary=label(root,"오늘 / 내일 확인 대기",16);
         label(root,"22시 이후 내일 계획 미확정 여부를 확인합니다. 일반 계획은 기록만 하며, 확정한 자유 시간은 선택형 취침 집중의 예외입니다.",15);
         Switch reminder=new Switch(this);reminder.setText("22시 계획 확인 무음 알림");reminder.setChecked(focus.getBoolean("plan_reminder",false));root.addView(reminder);
@@ -54,16 +54,16 @@ public class PlanActivity extends Activity {
         label(root,"시각은 HH:MM 형식이며 종료만 24:00을 사용할 수 있습니다. 자정을 넘는 일정은 두 날짜에 나누세요. 빈 계획도 휴식일로 확정 가능합니다.",14);
         request(null);
     }
-    private TextView label(LinearLayout root,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);root.addView(t);return t;}
-    private Button button(LinearLayout root,String s){Button b=new Button(this);b.setText(s);root.addView(b);return b;}
-    private EditText field(LinearLayout root,String hint,String value,int max){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(max)});root.addView(e);return e;}
+    private TextView label(LinearLayout root,String s,int size){return RoutineUi.label(root,s,size);}
+    private Button button(LinearLayout root,String s){return RoutineUi.button(root,s);}
+    private EditText field(LinearLayout root,String hint,String value,int max){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(max)});RoutineUi.field(e);RoutineUi.append(root,e,4,6);return e;}
     private void watch(EditText e){e.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){dirty=true;}public void afterTextChanged(android.text.Editable e){}});}
     private String hm(int n){return String.format(java.util.Locale.ROOT,"%02d:%02d",n/60,n%60);}
     private int min(String s){if("24:00".equals(s))return 1440;if(!s.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))throw new IllegalArgumentException("시각 형식 확인 (HH:MM)");return Integer.parseInt(s.substring(0,2))*60+Integer.parseInt(s.substring(3));}
     private void showDay(){date.setText("날짜: "+day);}
     private void choose(LocalDate selected){if(busy)return;if(dirty)new AlertDialog.Builder(this).setMessage("저장하지 않은 변경을 버릴까요?").setNegativeButton("취소",null).setPositiveButton("불러오기",(d,w)->{day=selected;showDay();request(null);}).show();else{day=selected;showDay();request(null);}}
     private void addRow(JSONObject item){
-        Row r=new Row();r.root=new LinearLayout(this);r.root.setOrientation(LinearLayout.VERTICAL);rows.addView(r.root);
+        Row r=new Row();r.root=new LinearLayout(this);r.root.setOrientation(LinearLayout.VERTICAL);RoutineUi.card(rows,r.root);
         r.title=field(r.root,"할 일",item==null?"":item.optString("title"),100);r.start=field(r.root,"시작 HH:MM",hm(item==null?540:item.optInt("start")),5);r.end=field(r.root,"종료 HH:MM",hm(item==null?600:item.optInt("end")),5);
         r.kind=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"일반 계획","자유 시간"});a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);r.kind.setAdapter(a);r.root.addView(r.kind);r.kind.setSelection(item!=null&&"free".equals(item.optString("kind"))?1:0);
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean initial=true;public void onItemSelected(AdapterView<?> p,android.view.View v,int pos,long id){if(!initial)dirty=true;initial=false;}public void onNothingSelected(AdapterView<?> p){}});
