@@ -95,6 +95,48 @@ class StoreTests(unittest.TestCase):
             args=base.copy();args[idx]=v
             with self.assertRaises(ValueError): self.s.save_class(*args)
 
+    def test_deadline_kst_day_boundary_and_persistence(self):
+        from datetime import datetime
+        from server.server import KST
+        at=lambda text:int(datetime.fromisoformat(text).replace(tzinfo=KST).timestamp())
+        due=at('2026-12-20T23:59')
+        did=self.s.save_deadline('기말','exam','재료',due,'범위',[14,7,0,7])
+        row=Store(self.path).deadlines(at('2026-12-06T00:00'))['deadlines'][0]
+        self.assertEqual((row['id'],row['dday'],row['offsets']),(did,'D-14',[0,7,14]))
+        self.assertEqual(self.s.deadlines(at('2026-12-20T00:00'))['deadlines'][0]['dday'],'D-day')
+        self.assertEqual(self.s.deadlines(at('2026-12-21T00:00'))['deadlines'][0]['dday'],'D+1')
+    def test_deadline_notification_opt_in_and_ack(self):
+        from datetime import datetime
+        from server.server import KST
+        due=int(datetime(2026,12,20,8,30,tzinfo=KST).timestamp())
+        self.s.save_deadline('silent','exam','',due,'',[])
+        did=self.s.save_deadline('알림','assignment','수학',due,'',[1,0])
+        t=self.s.reminder_due(due,1)
+        self.assertEqual(self.s.pending(t-1),[])
+        e=self.s.pending(t)[0]
+        self.assertEqual(e['title'],'D-1 · 알림')
+        self.assertEqual(len(self.s.pending(t)),1)
+        self.s.acknowledge(e['id'])
+        self.assertEqual(self.s.pending(t+1),[])
+        self.assertEqual(self.s.reminder_due(due,0),due)
+        self.assertEqual(self.s.pending(due)[0]['title'],'D-day · 알림')
+        self.s.finish_deadline(did,True)
+        self.assertEqual(self.s.pending(due),[])
+    def test_deadline_update_delete_and_validation(self):
+        due=1797768000
+        did=self.s.save_deadline('x','other','',due,'',[0])
+        t=self.s.reminder_due(due,0)
+        self.assertEqual(len(self.s.pending(t)),1)
+        self.assertEqual(self.s.save_deadline('changed','exam','',due,'',[],did),did)
+        self.assertEqual(self.s.pending(t),[])
+        self.assertTrue(self.s.finish_deadline(did,True))
+        self.assertEqual(self.s.deadlines(t)['deadlines'][0]['done'],1)
+        self.assertTrue(self.s.finish_deadline(did,False))
+        self.assertTrue(self.s.delete_deadline(did))
+        self.assertEqual(self.s.deadlines(t)['deadlines'],[])
+        for offsets in [[True],[366],[-1],'0',list(range(11))]:
+            with self.assertRaises(ValueError):self.s.save_deadline('x','other','',due,'',offsets)
+
 class HTTPTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.server=Server(('127.0.0.1',0),Store(Path(self.tmp.name)/'db'),'a'*64);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.base='http://127.0.0.1:'+str(self.server.server_port)
@@ -141,6 +183,21 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.call('/api/timetable/delete',{'id':cid})[0],200)
         self.assertEqual(self.call('/api/timetable')[1]['classes'],[])
         with urllib.request.urlopen(self.base+'/timetable') as response:
+            self.assertIn(b'MyRoutine',response.read())
+    def test_deadline_http(self):
+        d={'title':'기말','category':'exam','course':'재료','due':1797768000,'notes':'','offsets':[]}
+        self.assertEqual(self.call('/api/deadlines',auth=False)[0],401)
+        self.assertEqual(self.call('/api/deadlines',d,auth=False)[0],401)
+        code,result=self.call('/api/deadlines',d)
+        self.assertEqual(code,201)
+        did=result['id'];d.update(id=did,title='수정')
+        self.assertEqual(self.call('/api/deadlines',d)[0],200)
+        self.assertEqual(self.call('/api/deadlines')[1]['deadlines'][0]['title'],'수정')
+        self.assertEqual(self.call('/api/deadlines/done',{'id':did,'done':True})[0],200)
+        self.assertEqual(self.call('/api/deadlines/done',{'id':did,'done':1})[0],400)
+        self.assertEqual(self.call('/api/deadlines/delete',{'id':did})[0],200)
+        self.assertEqual(self.call('/api/deadlines')[1]['deadlines'],[])
+        with urllib.request.urlopen(self.base+'/deadlines') as response:
             self.assertIn(b'MyRoutine',response.read())
     def test_page(self):
         with urllib.request.urlopen(self.base+'/') as r: self.assertIn(b'MyRoutine',r.read())
