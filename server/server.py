@@ -83,11 +83,13 @@ class Store:
             else:
                 changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,block_id)).rowcount
                 if not changed: return None
+                db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
         return block_id
     def delete_block(self,block_id):
         with self.db() as db:
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
             return db.execute('DELETE FROM time_blocks WHERE id=?',(block_id,)).rowcount>0
-    def save_class(self, title, theme, first_date, last_date, days, start_min, end_min, priority=0, class_id=None, professor='', location='', memo=''):
+    def save_class(self, title, theme, first_date, last_date, days, start_min, end_min, priority=0, class_id=None, professor=None, location=None, memo=None):
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('과목명은 1~100자')
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(first_date,str) or not isinstance(last_date,str): raise ValueError('학기 날짜 필요')
@@ -98,6 +100,17 @@ class Store:
         if type(start_min) is not int or type(end_min) is not int or not 0<=start_min<end_min<1440: raise ValueError('같은 날의 시작/종료 시각 확인')
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if class_id is not None and (not isinstance(class_id,str) or not class_id): raise ValueError('id 필요')
+        # Older clients omit new metadata when editing an existing class.
+        if class_id is not None and (professor is None or location is None or memo is None):
+            with self.db() as db:
+                old=db.execute('SELECT professor,location,memo FROM timetable WHERE id=?',(class_id,)).fetchone()
+            if old:
+                professor=old['professor'] if professor is None else professor
+                location=old['location'] if location is None else location
+                memo=old['memo'] if memo is None else memo
+        professor='' if professor is None else professor
+        location='' if location is None else location
+        memo='' if memo is None else memo
         for value,limit in ((professor,100),(location,100),(memo,1000)):
             if not isinstance(value,str) or len(value)>limit: raise ValueError('수업 정보 길이 확인')
         values=(title.strip(),theme.strip(),first_date,last_date,days,start_min,end_min,priority,professor.strip(),location.strip(),memo)
@@ -107,10 +120,13 @@ class Store:
                 db.execute('INSERT INTO timetable(id,title,theme,first_date,last_date,days,start_min,end_min,priority,professor,location,memo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(class_id,*values))
             elif not db.execute('UPDATE timetable SET title=?,theme=?,first_date=?,last_date=?,days=?,start_min=?,end_min=?,priority=?,professor=?,location=?,memo=? WHERE id=?',(*values,class_id)).rowcount:
                 return None
+            else:
+                db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('class:'+class_id,))
         return class_id
     def delete_class(self,class_id):
         with self.db() as db:
             db.execute('DELETE FROM class_exceptions WHERE class_id=?',(class_id,))
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('class:'+class_id,))
             return db.execute('DELETE FROM timetable WHERE id=?',(class_id,)).rowcount>0
     def classes(self):
         with self.db() as db:
@@ -119,8 +135,9 @@ class Store:
         local=datetime.fromtimestamp(now,KST); day=local.date().isoformat()
         midnight=int(local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp())
         result=[]
+        exceptions=self.class_exceptions()
         for c in self.classes():
-            if c['first_date']<=day<=c['last_date'] and c['days'] & (1<<local.weekday()) and (c['id'],day) not in self.class_exceptions():
+            if c['first_date']<=day<=c['last_date'] and c['days'] & (1<<local.weekday()) and (c['id'],day) not in exceptions:
                 start=midnight+c['start_min']*60; end=midnight+c['end_min']*60
                 if start<=now<end:
                     result.append({**c,'id':'class:'+c['id'],'source':'timetable','occurrence_start':start,'occurrence_end':end})
@@ -148,7 +165,10 @@ class Store:
         if not isinstance(cid,str) or type(skip) is not bool: raise ValueError('수업 및 날짜 확인')
         with self.db() as db:
             if not db.execute('SELECT 1 FROM timetable WHERE id=?',(cid,)).fetchone(): raise ValueError('없는 수업')
-            if skip: db.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(cid,day))
+            if skip:
+                db.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(cid,day))
+                lo=int(datetime.combine(date.fromisoformat(day),datetime.min.time(),KST).timestamp())
+                db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL AND due>=? AND due<?',('class:'+cid,lo,lo+86400))
             else: db.execute('DELETE FROM class_exceptions WHERE class_id=? AND day=?',(cid,day))
     @staticmethod
     def block_starts(b, lo, hi):
@@ -417,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok=s.finish_deadline(data['id'],data.get('done')) if path.endswith('/done') else s.delete_deadline(data['id'])
                     return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/timetable':
-                    cid=s.save_class(data.get('title'),data.get('theme'),data.get('first_date'),data.get('last_date'),data.get('days'),data.get('start_min'),data.get('end_min'),data.get('priority',0),data.get('id'),data.get('professor',''),data.get('location',''),data.get('memo',''))
+                    cid=s.save_class(data.get('title'),data.get('theme'),data.get('first_date'),data.get('last_date'),data.get('days'),data.get('start_min'),data.get('end_min'),data.get('priority',0),data.get('id'),data.get('professor'),data.get('location'),data.get('memo'))
                     return self.respond(200 if data.get('id') else 201,{'id':cid}) if cid else self.respond(404,{'error':'없는 수업'})
                 if path=='/api/timetable/delete':
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')

@@ -74,8 +74,8 @@ public class BlockActivity extends Activity {
     }
     private void showTime(){date.setText("시작 날짜: "+start.toLocalDate());time.setText("시작 시각: "+start.toLocalTime());endButton.setText("종료 시각: "+start.plusMinutes(length).toLocalTime()+(start.plusMinutes(length).toLocalDate().isAfter(start.toLocalDate())?" (다음 날)":""));}
     private void reset(){
-        editing=null;themePicker.select(config.getString("lastTheme",""));title.setText("");length=60;priority.setText("0");repeat.setSelection(0);
-        start=LocalDateTime.now(KST).withSecond(0).withNano(0);showTime();save.setText("일정 저장");
+        editing=null;themePicker.recent(config.getString("lastTheme",""));title.setText("");length=60;priority.setText("0");repeat.setSelection(0);
+        start=LocalDateTime.now(KST).withSecond(0).withNano(0);String day=getIntent().getStringExtra("day");if(day!=null){try{start=LocalDateTime.of(LocalDate.parse(day),LocalTime.of(9,0));}catch(Exception ignored){}}showTime();save.setText("일정 저장");
     }
     private void edit(JSONObject b){
         if(busy)return;editing=b.optString("id");themePicker.select(b.optString("theme"));title.setText(b.optString("title"));

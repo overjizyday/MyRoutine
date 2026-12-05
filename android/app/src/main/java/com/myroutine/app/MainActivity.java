@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});scroll.requestApplyInsets();}
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);root.addView(bar);
         Button menu=new Button(this);menu.setText("☰ 메뉴");RoutineUi.styleButton(menu,"메뉴");RoutineUi.rowButton(bar,menu);menu.setOnClickListener(v->drawer());
-        Button add=new Button(this);add.setText("+ 일정");RoutineUi.styleButton(add,"저장");RoutineUi.rowButton(bar,add);add.setOnClickListener(v->go(BlockActivity.class));
+        Button add=new Button(this);add.setText("+ 일정");RoutineUi.styleButton(add,"저장");RoutineUi.rowButton(bar,add);add.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("day",selected.toString())));
         RoutineUi.label(root,"MyRoutine",32);
         date=RoutineUi.label(root,"",21);
         LinearLayout days=new LinearLayout(this);root.addView(days);
@@ -74,13 +74,19 @@ public class MainActivity extends Activity {
     private void choose(LocalDate d){selected=d;items=new JSONArray();renderAgenda();render();loadAgenda();}
     private void drawer(){
         String[] labels={"오늘의 일정","대학 시간표","학사 일정 / D-day","하루 계획","반복 일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정"};
-        new AlertDialog.Builder(this).setTitle("MyRoutine · 0.10.2").setItems(labels,(d,w)->{
+        Dialog drawer=new Dialog(this);ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);int pad=RoutineUi.dp(this,16);panel.setPadding(pad,pad,pad,pad);panel.setBackgroundColor(RoutineUi.BG);
+        RoutineUi.label(panel,"MyRoutine",27);RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);
+        RoutineUi.button(panel,"닫기").setOnClickListener(v->drawer.dismiss());
+        drawer.setContentView(scroll);
+        for(int i=0;i<labels.length;i++){final int w=i;RoutineUi.button(panel,labels[i]).setOnClickListener(v->{drawer.dismiss();
             switch(w){case 0:choose(LocalDate.now(DeadlineDay.KST));break;case 1:go(TimetableActivity.class);break;case 2:go(DeadlineActivity.class);break;
             case 3:go(PlanActivity.class);break;case 4:go(BlockActivity.class);break;case 5:go(ThemeActivity.class);break;case 6:go(FocusActivity.class);break;case 7:go(WakeActivity.class);break;case 8:go(ScheduleActivity.class);break;case 9:connection();break;
             case 10:stopService(new Intent(this,ReminderService.class));prefs.edit().putString("status","수신 중지됨").apply();break;
             case 11:new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{stopService(new Intent(this,ReminderService.class));prefs.edit().remove("address").remove("token").putString("status","인증 해제").apply();requestId++;loading=false;items=new JSONArray();renderAgenda();render();agendaStatus.setText("메뉴에서 서버를 연결하세요.");}).show();break;
             case 12:startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));break;
-            }}).show();
+            }});}
+        Window window=drawer.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.START|Gravity.TOP);}
+        drawer.show();if(window!=null)window.setLayout(Math.min(RoutineUi.dp(this,330),(int)(getResources().getDisplayMetrics().widthPixels*.87)),WindowManager.LayoutParams.MATCH_PARENT);
     }
     private String clock(long t){return Instant.ofEpochSecond(t).atZone(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("HH:mm"));}
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
@@ -96,10 +102,18 @@ public class MainActivity extends Activity {
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);
             if(!details.isEmpty())RoutineUi.label(card,details,14);
             if(x.optString("source").equals("block"))card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
-            if(x.optString("source").equals("class"))card.setOnClickListener(v->go(TimetableActivity.class));
+            if(x.optString("source").equals("class")){
+                card.setOnClickListener(v->go(TimetableActivity.class));
+                final LocalDate occurrenceDay=selected;
+                RoutineUi.button(card,x.optBoolean("skipped")?"수업 복원":"이날 휴강").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());
+            }
             if(x.optString("source").equals("deadline"))card.setOnClickListener(v->go(DeadlineActivity.class));
             if(x.optString("source").equals("plan"))card.setOnClickListener(v->go(PlanActivity.class));
         }
+    }
+    private void classException(JSONObject x,LocalDate day){
+        String base=prefs.getString("address",""),key=prefs.getString("token","");
+        worker.execute(()->{try{Api.request(this,base,key,"/api/timetable/skip",new JSONObject().put("id",x.optString("id")).put("day",day.toString()).put("skip",!x.optBoolean("skipped")));runOnUiThread(()->{if(!isDestroyed())loadAgenda();});}catch(Exception e){runOnUiThread(()->{if(!isDestroyed())agendaStatus.setText("변경 실패: "+e.getMessage());});}});
     }
     private void loadAgenda(){
         lastLoad=System.currentTimeMillis();String base=prefs.getString("address",""),key=prefs.getString("token","");

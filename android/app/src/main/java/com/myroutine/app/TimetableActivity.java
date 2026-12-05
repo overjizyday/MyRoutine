@@ -12,7 +12,7 @@ public class TimetableActivity extends Activity {
     private SharedPreferences config;private EditText title,professor,place,memo,year;private Spinner semester,period;private Button first,last,start,end,save;private LinearLayout list;
     private TextView status;private final CheckBox[] days=new CheckBox[7];private LocalDate begin,finish;private int from=540,to=615;private String editing=null;private boolean busy=false,restoring=false;
     private static final String[] NAMES={"월","화","수","목","금","토","일"};
-    @Override public void onCreate(Bundle b){super.onCreate(b);config=getSharedPreferences("config",MODE_PRIVATE);ScrollView sc=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(1);sc.addView(root);setContentView(sc);RoutineUi.screen(this,sc,root);
+    @Override public void onCreate(Bundle b){super.onCreate(b);config=getSharedPreferences("config",MODE_PRIVATE);ScrollView sc=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);sc.addView(root);setContentView(sc);RoutineUi.screen(this,sc,root);if(Build.VERSION.SDK_INT>=35){sc.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets x=i.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout());v.setPadding(x.left,x.top,x.right,x.bottom);return i;});sc.requestApplyInsets();}
         RoutineUi.label(root,"대학 시간표",28);RoutineUi.button(root,"뒤로").setOnClickListener(v->finish());title=field(root,"과목명");professor=field(root,"교수명");place=field(root,"장소");
         year=field(root,"학년도");year.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);year.setText(String.valueOf(LocalDate.now(DeadlineDay.KST).getYear()));
         semester=spinner(root,new String[]{"1학기","하계 계절학기","2학기","동계 계절학기","기존 기간 / 직접 입력"});
@@ -21,7 +21,7 @@ public class TimetableActivity extends Activity {
         RoutineUi.label(root,"교시",16);period=spinner(root,new String[]{"1교시 09:00–10:15","2교시 10:30–11:45","3교시 12:00–13:15","4교시 13:30–14:45","5교시 15:00–16:15","6교시 16:30–17:45","직접 입력"});
         start=RoutineUi.button(root,"시작");end=RoutineUi.button(root,"종료");start.setOnClickListener(v->pickTime(true));end.setOnClickListener(v->pickTime(false));memo=field(root,"메모 (좌석 등)");memo.setSingleLine(false);memo.setMinLines(2);
         RoutineUi.label(root,"공부 / 수업 · 시작 시 자동 안내",14);save=RoutineUi.button(root,"수업 저장");save.setOnClickListener(v->save());RoutineUi.button(root,"새 수업").setOnClickListener(v->reset());
-        status=RoutineUi.label(root,"",14);RoutineUi.label(root,"등록된 수업",22);list=new LinearLayout(this);list.setOrientation(1);root.addView(list);
+        status=RoutineUi.label(root,"",14);RoutineUi.label(root,"등록된 수업",22);list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);root.addView(list);
         semester.setOnItemSelectedListener(listener(()->{if(!restoring)dates();}));period.setOnItemSelectedListener(listener(()->{if(!restoring)times();}));year.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!restoring&&s.length()==4)dates();}public void afterTextChanged(android.text.Editable e){}});
         reset();request(null,null);}
     private EditText field(LinearLayout r,String hint){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);RoutineUi.field(e);RoutineUi.append(r,e,4,4);return e;}
