@@ -33,14 +33,14 @@ public class WakeActivity extends Activity {
         hour=prefs.getInt("hour",7);minute=prefs.getInt("minute",0);
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);
-        root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);
+        root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){
             scroll.setOnApplyWindowInsetsListener((v,insets)->{
                 Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
                 v.setPadding(b.left,b.top,b.right,b.bottom);return insets;
             });scroll.requestApplyInsets();
         }
-        label(root,"기상 알람 · v0.7",26);
+        label(root,"기상 알람",26);
         button(root,"뒤로").setOnClickListener(v->finish());
         label(root,"본폰에서 독립적으로 작동하는 알람 1개입니다. 기기 현지 시간 기준으로 예약합니다. 서버와 Tailscale은 필요하지 않습니다.",16);
         state=label(root,"",17);
@@ -94,8 +94,8 @@ public class WakeActivity extends Activity {
         label(root,"알람은 최대 5분 재생됩니다. 알람 볼륨을 적절히 설정하고 미리듣기로 확인하세요. 무음·방해금지·통화·권한·기기 정책에 따라 재생되지 않을 수 있습니다. 실제 기상용으로 사용하기 전 기본 시계 알람도 함께 설정하세요.",15);
         render();
     }
-    private TextView label(LinearLayout root,String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);root.addView(t);return t;}
-    private Button button(LinearLayout root,String text){Button b=new Button(this);b.setText(text);root.addView(b);return b;}
+    private TextView label(LinearLayout root,String text,int size){return RoutineUi.label(root,text,size);}
+    private Button button(LinearLayout root,String text){return RoutineUi.button(root,text);}
     private void showClock(){clock.setText(String.format(java.util.Locale.ROOT,"알람 시간: %02d:%02d",hour,minute));}
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void requestNotifications(){
