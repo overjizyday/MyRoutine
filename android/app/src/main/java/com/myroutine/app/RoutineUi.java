@@ -33,7 +33,7 @@ final class RoutineUi {
         boolean danger=title.contains("삭제")||title.contains("즉시 끄기")||title.contains("수신 중지");
         int fill=primary?ACCENT:WHITE,ink=primary?WHITE:danger?0xffa33c32:INK;
         b.setAllCaps(false);b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff87958f,ink}));
-        b.setTextSize(15);b.setTypeface(Typeface.create("sans-serif-medium",0));b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setPadding(dp(c,14),dp(c,8),dp(c,14),dp(c,8));
+        b.setTextSize(15);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setPadding(dp(c,14),dp(c,8),dp(c,14),dp(c,8));
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000),shape(c,fill,primary?0:BORDER,12),null));b.setStateListAnimator(null);
     }
     static Button button(LinearLayout root,String title){Button b=new Button(root.getContext());b.setText(title);styleButton(b,title);append(root,b,3,3);return b;}
