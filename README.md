@@ -6,8 +6,8 @@
 - [개발 현황](DEVELOPMENT_STATUS.md)
 - [자동 테스트 결과](TEST_RESULTS.md)
 - [실기기 테스트 계획](DEVICE_TEST_PLAN.md)
-- [v0.10 테스트용 APK ZIP](https://github.com/overjizyday/MyRoutine/actions/runs/47491148768/artifacts/15919634898)
+- [v0.10.1 테스트용 APK ZIP](https://github.com/overjizyday/MyRoutine/actions/runs/47492415112/artifacts/15921660490)
 
 - [개발 로드맵](ROADMAP.md)
 
-v0.7 소리 시험 보류. v0.10 서버 32/32, 알람 계산 8/8, D-day 계산 6/6, JS 검사 및 APK/lint 성공. 하루 계획 및 라이브 배경화면 실기기 확인 필요.
+v0.7 소리 시험 보류. v0.10.1 UI 리디자인, 서버 32/32, 알람 계산 8/8, D-day 계산 6/6, JS 검사 및 APK/lint 성공. 실제 UI 확인 필요.
