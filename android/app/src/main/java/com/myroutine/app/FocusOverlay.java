@@ -119,17 +119,17 @@ final class FocusOverlay {
         }catch(RuntimeException e){Toast.makeText(context,"앱 실행 실패. 시스템 설정에서 확인하세요.",Toast.LENGTH_SHORT).show();}
     }
     private Button button(LinearLayout root,String label,View.OnClickListener click){
-        Button b=new Button(context);b.setText(label);b.setAllCaps(false);root.addView(b);b.setOnClickListener(click);return b;
+        Button b=new Button(context);b.setText(label);RoutineUi.styleButton(b,label);RoutineUi.append(root,b,4,4);b.setOnClickListener(click);return b;
     }
     private void show(String pkg,Set<String> allowed){
         LinearLayout layout=new LinearLayout(context);layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER_HORIZONTAL);int pad=(int)(24*context.getResources().getDisplayMetrics().density);
-        layout.setPadding(pad,pad,pad,pad);layout.setBackgroundColor(Color.rgb(23,33,48));layout.setClickable(true);
-        TextView title=new TextView(context);title.setText("MyRoutine · 집중 홈");title.setTextSize(26);title.setTextColor(Color.WHITE);
+        layout.setPadding(pad,pad,pad,pad);layout.setBackgroundColor(Color.rgb(23,45,42));layout.setClickable(true);
+        TextView title=new TextView(context);title.setText("집중 시간");title.setTextSize(30);title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);layout.addView(title);
-        TextView note=new TextView(context);note.setText("집중 시간입니다. 아래 허용 앱을 실행하세요.");
+        TextView note=new TextView(context);note.setText("MYROUTINE  /  허용 앱 실행");
         note.setTextSize(16);note.setTextColor(Color.WHITE);note.setGravity(Gravity.CENTER);layout.addView(note);
-        remaining=new TextView(context);remaining.setTextSize(22);remaining.setTextColor(Color.WHITE);layout.addView(remaining);
+        remaining=new TextView(context);remaining.setTextSize(30);remaining.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));remaining.setTextColor(Color.WHITE);RoutineUi.append(layout,remaining,14,18);remaining.setGravity(Gravity.CENTER);
         ScrollView scroll=new ScrollView(context);LinearLayout apps=new LinearLayout(context);
         apps.setOrientation(LinearLayout.VERTICAL);scroll.addView(apps);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         PackageManager pm=context.getPackageManager();
@@ -143,7 +143,7 @@ final class FocusOverlay {
         }
         for(Map.Entry<String,Intent> entry:shortcuts.entrySet()){
             String label=entry.getKey().substring(0,entry.getKey().lastIndexOf(" · "));
-            button(apps,label,v->open(entry.getValue()));
+            Button shortcut=button(apps,label,v->open(entry.getValue()));try{android.graphics.drawable.Drawable icon=pm.getApplicationIcon(entry.getValue().getComponent().getPackageName());int dim=RoutineUi.dp(context,32);icon.setBounds(0,0,dim,dim);shortcut.setCompoundDrawables(icon,null,null,null);shortcut.setCompoundDrawablePadding(RoutineUi.dp(context,12));shortcut.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);}catch(Exception ignored){}
         }
         if(shortcuts.isEmpty()){
             TextView empty=new TextView(context);empty.setText("선택한 허용 앱이 없습니다.");empty.setTextColor(Color.LTGRAY);apps.addView(empty);
