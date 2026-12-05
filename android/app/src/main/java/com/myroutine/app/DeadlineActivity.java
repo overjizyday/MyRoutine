@@ -38,8 +38,8 @@ public class DeadlineActivity extends Activity {
         label(root,"시험, 과제, 개강 등의 마감 일정을 확인합니다. 본폰과 PC에서 추가·수정·삭제할 수 있습니다. 위젯에는 선택한 일정 또는 가장 가까운 미완료 일정이 표시됩니다. 집중 모드와 기상 알람에는 영향을 주지 않습니다.",15);
         add=button(root,"학사 일정 추가");add.setOnClickListener(v->editor(null));
         button(root,"위젯 일정 자동 선택").setOnClickListener(v->{DeadlineCache.select(this,"");if(loaded)render();});
-        button(root,"D-day 배경화면 미리보기").setOnClickListener(v->wallpaper());
-        label(root,"배경화면은 적용 시점의 정적 이미지입니다. 매일 자동 변경하지 않습니다. 홈 화면 위젯은 날짜를 다시 계산합니다.",14);
+        button(root,"D-day 자동 배경화면").setOnClickListener(v->wallpaper());
+        label(root,"자동 배경화면은 시스템 미리보기에서 직접 선택합니다. 다른 배경으로 변경하면 자동 갱신도 종료됩니다.",14);
         filter=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);filter.setAdapter(adapter);root.addView(filter);
         completed=new CheckBox(this);completed.setText("완료 항목 포함");root.addView(completed);
@@ -130,20 +130,9 @@ public class DeadlineActivity extends Activity {
     }
     private void wallpaper(){
         if(busy)return;
-        long now=System.currentTimeMillis()/1000;JSONObject item=DeadlineCache.item(this,now);
-        if(item==null){Toast.makeText(this,"먼저 미완료 일정을 조회하세요.",Toast.LENGTH_SHORT).show();return;}
-        if(System.currentTimeMillis()-DeadlineCache.synced(this)>900000){
-            Toast.makeText(this,"먼저 새로고침하여 최신 일정을 확인하세요.",Toast.LENGTH_LONG).show();return;
-        }
-        android.graphics.Bitmap image=DeadlineWallpaper.make(item,now);
-        ImageView preview=new ImageView(this);preview.setImageBitmap(image);preview.setAdjustViewBounds(true);
-        preview.setMaxHeight((int)(420*getResources().getDisplayMetrics().density));
-        new AlertDialog.Builder(this).setTitle("홈 배경화면 미리보기")
-            .setMessage("현재 홈 배경화면이 교체됩니다. 잠금 화면은 별도로 변경하지 않으며 이전 배경은 자동 복구하지 않습니다. D-day는 적용 시점 기준입니다.")
-            .setView(preview).setNegativeButton("취소",null).setPositiveButton("홈 배경 적용",(d,w)->{
-                worker.execute(()->{String msg;try{DeadlineWallpaper.apply(getApplicationContext(),image);msg="홈 배경화면 적용 완료";}catch(Exception e){msg="배경화면 적용 실패: "+e.getMessage();}
-                    String result=msg;runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,result,Toast.LENGTH_LONG).show();});});
-            }).show();
+        try{startActivity(new Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+            .putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,new ComponentName(this,DeadlineLiveWallpaper.class)));}
+        catch(RuntimeException e){Toast.makeText(this,"기기에서 라이브 배경화면 선택을 지원하지 않습니다.",Toast.LENGTH_LONG).show();}
     }
     private void request(String path,JSONObject change){
         if(busy)return;String base=config.getString("address",""),key=config.getString("token","");
