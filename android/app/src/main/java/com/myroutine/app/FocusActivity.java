@@ -23,20 +23,20 @@ public class FocusActivity extends Activity {
         super.onCreate(bundle);prefs=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);
-        root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);
+        root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){
             scroll.setOnApplyWindowInsetsListener((v,insets)->{
                 Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
                 v.setPadding(b.left,b.top,b.right,b.bottom);return insets;
             });scroll.requestApplyInsets();
         }
-        label(root,"집중 모드 · v0.10",24);
+        label(root,"집중 모드",24);
         button(root,"뒤로").setOnClickListener(v->finish());
         label(root,"시간 블록의 테마와 연결됩니다. 학기 시간표와는 별개입니다. 집중 모드를 활성화하면 두 권한이 허용된 상태에서 앱 제한이 자동 적용됩니다. 해제는 이 화면에서 할 수 있습니다. 하루 계획에서 취침 집중을 켠 경우에도 이 화면에서 종료할 수 있습니다.",16);
         state=label(root,"",18);
         theme=new EditText(this);theme.setSingleLine(true);theme.setHint("시간 블록의 테마 (예: 공부)");
         theme.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
-        theme.setText(prefs.getString("theme","공부"));root.addView(theme);
+        theme.setText(prefs.getString("theme","공부"));RoutineUi.field(theme);RoutineUi.append(root,theme,4,6);
         button(root,"설정 저장 및 집중 모드 활성화").setOnClickListener(v->{
             String value=theme.getText().toString().trim();
             if(value.isEmpty()){theme.setError("테마를 입력하세요");return;}
@@ -65,8 +65,8 @@ public class FocusActivity extends Activity {
     private void openSettings(Intent i){
         try{startActivity(i);}catch(ActivityNotFoundException e){Toast.makeText(this,"시스템 설정에서 MyRoutine 권한을 직접 변경하세요.",Toast.LENGTH_LONG).show();}
     }
-    private TextView label(LinearLayout root,String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);root.addView(t);return t;}
-    private Button button(LinearLayout root,String text){Button b=new Button(this);b.setText(text);root.addView(b);return b;}
+    private TextView label(LinearLayout root,String text,int size){return RoutineUi.label(root,text,size);}
+    private Button button(LinearLayout root,String text){return RoutineUi.button(root,text);}
     private SortedMap<String,String> visibleApps(){
         PackageManager pm=getPackageManager();
         Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
