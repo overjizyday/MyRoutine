@@ -1,6 +1,4 @@
 package com.myroutine.app;
-import android.app.WallpaperManager;
-import android.content.Context;
 import android.graphics.*;
 import org.json.JSONObject;
 import java.time.*;
@@ -27,12 +25,7 @@ final class DeadlineWallpaper {
         p.setTextSize(38);p.setColor(Color.rgb(190,208,232));
         DateTimeFormatter f=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
         c.drawText("마감 "+Instant.ofEpochSecond(item.optLong("due")).atZone(DeadlineDay.KST).format(f),540,1200,p);
-        c.drawText("기준 "+Instant.ofEpochSecond(now).atZone(DeadlineDay.KST).toLocalDate()+" · 수동 갱신",540,1330,p);
+        c.drawText("기준 "+Instant.ofEpochSecond(now).atZone(DeadlineDay.KST).toLocalDate()+" · 자동 갱신",540,1330,p);
         return b;
-    }
-    static void apply(Context c,Bitmap b)throws Exception{
-        WallpaperManager m=WallpaperManager.getInstance(c);
-        if(!m.isWallpaperSupported()||!m.isSetWallpaperAllowed())throw new IllegalStateException("배경화면 변경이 허용되지 않습니다.");
-        m.setBitmap(b,null,false,WallpaperManager.FLAG_SYSTEM);
     }
 }
