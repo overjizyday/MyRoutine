@@ -77,3 +77,5 @@
 ## v0.9 개발
 - v0.8 서버 이전 및 주소 해결 보고, 학사 일정 실기기 체크리스트는 미제출. v0.7 소리 시험 보류 유지.
 - Android 순수 Java KST D-day 계산 6개 테스트 추가(자정, 당일, 경과, 연말, 윤년), 기존 서버/알람 계산 회귀 및 컴파일/lint CI. 실제 위젯 갱신, 배경 적용, 본폰 CRUD는 실기기 검증 필요.
+
+- v0.9 CI 47490182300 전체 성공: Python 28/28, Java WakeTime 8/8, DeadlineDay 6/6, JS 검사, assembleDebug/lintDebug, artifact 15920436138. 실제 위젯/배경화면/본폰 편집 미검증.
