@@ -94,3 +94,5 @@
 - 첫 UI 빌드 CI 47492114483: 서버 32/32, JS 검사, Java 계산 검사 통과. Android Lint NewApi 오류(windowLightNavigationBar API 27, 앱 minSdk 26). 해당 속성 제거 및 어두운 내비게이션 바로 대비 유지. 수정 CI 47492292300에서 재검증.
 
 - 두 번째 UI CI 47492292300: 서버/JS 및 Java 계산 통과, Android Lint WrongConstant(글꼴 스타일에 숫자 0 사용) 실패. FocusOverlay 및 RoutineUi의 Typeface.NORMAL 명시로 수정. 최종 검사 CI 47492415112.
+
+- 최종 v0.10.1 CI 47492415112: Python 32/32, JS 검사, Java WakeTime/DeadlineDay 검사 단계, assembleDebug/lintDebug 및 artifact 15921660490 업로드 성공. 실제 갤럭시 및 PC 렌더링과 조작은 미검증.
