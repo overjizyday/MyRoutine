@@ -1,4 +1,4 @@
-"""MyRoutine v0.8: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -11,6 +11,7 @@ EXPIRY = 3600  # do not deliver reminders more than one hour late
 HTML = Path(__file__).with_name('index.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
 DEADLINES = Path(__file__).with_name('deadlines.html')
+PLANS = Path(__file__).with_name('plans.html')
 
 class Store:
     def __init__(self, path):
@@ -34,7 +35,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS deadlines(
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
                 course TEXT NOT NULL, due INTEGER NOT NULL, notes TEXT NOT NULL,
-                offsets TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);''')
+                offsets TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS daily_plans(
+                day TEXT PRIMARY KEY, items TEXT NOT NULL, confirmed INTEGER NOT NULL,
+                updated INTEGER NOT NULL);''')
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -116,6 +120,49 @@ class Store:
                     start-=86400
                 if start<block['start_at']: return None
         return start if start<=now<start+block['duration'] else None
+    @staticmethod
+    def plan_date(day):
+        if not isinstance(day,str): raise ValueError('날짜 필요')
+        d=date.fromisoformat(day)
+        if d.isoformat()!=day or not date(2000,1,1)<=d<=date(2100,1,1): raise ValueError('날짜 확인')
+        return d
+    def save_plan(self,day,items,confirmed):
+        self.plan_date(day)
+        if type(confirmed) is not bool or not isinstance(items,list) or len(items)>40: raise ValueError('계획 형식 확인')
+        clean=[]
+        for item in items:
+            if not isinstance(item,dict): raise ValueError('계획 항목 확인')
+            title=item.get('title'); start=item.get('start'); end=item.get('end'); kind=item.get('kind','normal')
+            if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
+            if type(start) is not int or type(end) is not int or not 0<=start<end<=1440: raise ValueError('시작/종료 시간 확인')
+            if kind not in ('normal','free'): raise ValueError('종류 확인')
+            clean.append({'title':title.strip(),'start':start,'end':end,'kind':kind})
+        clean.sort(key=lambda x:(x['start'],x['end'],x['title']))
+        with self.db() as db:
+            db.execute('INSERT INTO daily_plans VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET items=excluded.items,confirmed=excluded.confirmed,updated=excluded.updated',
+                       (day,json.dumps(clean,ensure_ascii=False),int(confirmed),int(time.time())))
+    def plan(self,day):
+        self.plan_date(day)
+        with self.db() as db: row=db.execute('SELECT * FROM daily_plans WHERE day=?',(day,)).fetchone()
+        return {'day':day,'items':json.loads(row['items']) if row else [],'confirmed':bool(row['confirmed']) if row else False,'updated':row['updated'] if row else 0}
+    def plan_status(self,now=None):
+        now=int(time.time()) if now is None else now
+        local=datetime.fromtimestamp(now,KST); today=local.date(); minute=local.hour*60+local.minute
+        current=self.plan(today.isoformat()); tomorrow=self.plan((today+timedelta(days=1)).isoformat())
+        free=[x for x in current['items'] if current['confirmed'] and x['kind']=='free' and x['start']<=minute<x['end']]
+        night=None
+        if minute>=1380 or minute<360:
+            end_day=today+timedelta(days=1) if minute>=1380 else today
+            start_day=end_day-timedelta(days=1)
+            start=int(datetime.combine(start_day,datetime.min.time(),KST).timestamp())+1380*60
+            end=int(datetime.combine(end_day,datetime.min.time(),KST).timestamp())+360*60
+            # Next approved free period cuts the current night window short.
+            for x in current['items']:
+                if current['confirmed'] and x['kind']=='free' and x['start']>minute:
+                    end=min(end,int(datetime.combine(today,datetime.min.time(),KST).timestamp())+x['start']*60)
+            if not free and end>now:
+                night={'id':'night:'+start_day.isoformat(),'title':'취침 시간','occurrence_start':start,'occurrence_end':end}
+        return {'today':current,'tomorrow':tomorrow,'needs_plan':minute>=1320 and not tomorrow['confirmed'],'free_now':bool(free),'night':night,'server_time':now}
     def blocks(self,now=None):
         now=int(time.time()) if now is None else now
         with self.db() as db:
@@ -126,7 +173,7 @@ class Store:
             if start is not None:
                 active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
         active.sort(key=lambda b:(b['priority'],b['occurrence_start'],b['id']),reverse=True)
-        return {'blocks':blocks,'active':active[0] if active else None,'active_classes':self.active_classes(now),'server_time':now}
+        return {'blocks':blocks,'active':active[0] if active else None,'active_classes':self.active_classes(now),'plan_status':self.plan_status(now),'server_time':now}
     @staticmethod
     def deadline_label(days):
         return 'D-day' if days==0 else f'D-{days}' if days>0 else f'D+{-days}'
@@ -240,21 +287,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,TIMETABLE.read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/deadlines':
             return self.respond(200,DEADLINES.read_bytes(),'text/html; charset=utf-8')
+        if method=='GET' and path=='/plans':
+            return self.respond(200,PLANS.read_bytes(),'text/html; charset=utf-8')
         if not self.authorized(): return self.respond(401,{'error':'인증 실패'})
         s=self.server.store
         try:
             if method=='GET':
                 if path=='/api/pending': return self.respond(200,{'events':s.pending()})
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
+                if path=='/api/plans': return self.respond(200,s.plan_status())
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes()})
                 if path=='/api/blocks': return self.respond(200,s.blocks())
-                if path=='/api/health': return self.respond(200,{'version':'0.8','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/plans':
+                    s.save_plan(data.get('day'),data.get('items'),data.get('confirmed'))
+                    return self.respond(200,s.plan(data['day']))
+                if path=='/api/plans/get': return self.respond(200,s.plan(data.get('day')))
                 if path=='/api/deadlines':
                     did=s.save_deadline(data.get('title'),data.get('category'),data.get('course',''),data.get('due'),data.get('notes',''),data.get('offsets',[]),data.get('id'))
                     return self.respond(200 if data.get('id') else 201,{'id':did}) if did else self.respond(404,{'error':'없는 마감'})
@@ -321,7 +375,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.8 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
