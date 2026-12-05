@@ -87,3 +87,6 @@
 - v0.10 첫 CI 47491003317 실패: 기존 1970년 기준 시간 블록 회귀 테스트 2개가 신규 계획 날짜 검증과 충돌, Android Lint WrongConstant 3개(LinearLayout 방향 상수). 날짜 허용 범위 조정 및 LinearLayout.VERTICAL 명시로 수정. 수정판 CI 47491148768에서 재검증 중.
 
 - 수정판 CI 47491148768: Python 32/32, JS 검사, 기존 Java 테스트 단계, assembleDebug/lintDebug 및 artifact 15919634898 업로드 성공. 실제 하루 계획 UI, 취침 집중, 무음 알림 및 라이브 배경화면 미검증.
+
+## v0.10.1 UI 개선
+- 기존 32개 서버 테스트, Java WakeTime 8개 및 DeadlineDay 6개, 웹 JS 문법, Android 컴파일/lint 회귀 검사 대상. v0.10 실기기 체크리스트 미제출. UI 변경 실제 화면, 큰 글꼴/화면 회전, 서버 설정 팝업, 카드/폼 조작, 집중 홈 앱 실행, 위젯/배경화면은 실기기 확인 필요. 알람 소리 시험 보류 유지.
