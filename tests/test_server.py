@@ -137,6 +137,43 @@ class StoreTests(unittest.TestCase):
         for offsets in [[True],[366],[-1],'0',list(range(11))]:
             with self.assertRaises(ValueError):self.s.save_deadline('x','other','',due,'',offsets)
 
+    def test_plan_confirmation_and_persistence(self):
+        from datetime import datetime
+        from server.server import KST
+        at=lambda s:int(datetime.fromisoformat(s).replace(tzinfo=KST).timestamp())
+        t=at('2026-12-05T22:00')
+        self.assertFalse(self.s.plan_status(t-1)['needs_plan'])
+        self.assertTrue(self.s.plan_status(t)['needs_plan'])
+        items=[{'title':'공부','start':600,'end':720,'kind':'normal'}]
+        self.s.save_plan('2026-12-06',items,False)
+        self.assertTrue(self.s.plan_status(t)['needs_plan'])
+        self.s.save_plan('2026-12-06',[],True)
+        self.assertFalse(Store(self.path).plan_status(t)['needs_plan'])
+        self.assertTrue(self.s.plan('2026-12-06')['confirmed'])
+    def test_night_and_confirmed_free_period(self):
+        from datetime import datetime
+        from server.server import KST
+        at=lambda s:int(datetime.fromisoformat(s).replace(tzinfo=KST).timestamp())
+        t=at('2026-12-05T23:00')
+        self.assertIsNone(self.s.plan_status(t-1)['night'])
+        self.assertEqual(self.s.plan_status(t)['night']['occurrence_end'],at('2026-12-06T06:00'))
+        item={'title':'약속','start':1410,'end':1440,'kind':'free'}
+        self.s.save_plan('2026-12-05',[item],False)
+        self.assertIsNotNone(self.s.plan_status(at('2026-12-05T23:45'))['night'])
+        self.s.save_plan('2026-12-05',[item],True)
+        self.assertEqual(self.s.plan_status(t)['night']['occurrence_end'],at('2026-12-05T23:30'))
+        self.assertIsNone(self.s.plan_status(at('2026-12-05T23:30'))['night'])
+        self.assertIsNotNone(self.s.plan_status(at('2026-12-06T00:00'))['night'])
+        self.assertIsNone(self.s.plan_status(at('2026-12-06T06:00'))['night'])
+    def test_plan_validation_and_focus_independence(self):
+        for day,items,confirmed in [('bad',[],True),('2026-12-05',[],1),('2026-12-05',[{'title':'x','start':1,'end':1441}],True),('2026-12-05',[{'title':'x','start':3,'end':2}],True),('2026-12-05',[{'title':'x','start':1,'end':2,'kind':'bad'}],True)]:
+            with self.assertRaises(ValueError):self.s.save_plan(day,items,confirmed)
+        self.s.save_plan('2026-12-05',[{'title':'공부','start':0,'end':1440}],True)
+        from datetime import datetime
+        from server.server import KST
+        now=int(datetime(2026,12,5,12,tzinfo=KST).timestamp())
+        self.assertIsNone(self.s.blocks(now)['active'])
+
 class HTTPTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.server=Server(('127.0.0.1',0),Store(Path(self.tmp.name)/'db'),'a'*64);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.base='http://127.0.0.1:'+str(self.server.server_port)
@@ -198,6 +235,16 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.call('/api/deadlines/delete',{'id':did})[0],200)
         self.assertEqual(self.call('/api/deadlines')[1]['deadlines'],[])
         with urllib.request.urlopen(self.base+'/deadlines') as response:
+            self.assertIn(b'MyRoutine',response.read())
+    def test_plan_http(self):
+        data={'day':'2026-12-06','items':[{'title':'휴식','start':0,'end':120,'kind':'free'}],'confirmed':True}
+        self.assertEqual(self.call('/api/plans',auth=False)[0],401)
+        self.assertEqual(self.call('/api/plans',data,auth=False)[0],401)
+        self.assertEqual(self.call('/api/plans',data)[0],200)
+        self.assertEqual(self.call('/api/plans/get',{'day':data['day']})[1]['items'],data['items'])
+        self.assertIn('tomorrow',self.call('/api/plans')[1])
+        self.assertIn('plan_status',self.call('/api/blocks')[1])
+        with urllib.request.urlopen(self.base+'/plans') as response:
             self.assertIn(b'MyRoutine',response.read())
     def test_page(self):
         with urllib.request.urlopen(self.base+'/') as r: self.assertIn(b'MyRoutine',r.read())
