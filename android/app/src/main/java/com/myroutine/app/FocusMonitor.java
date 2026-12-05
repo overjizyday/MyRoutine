@@ -42,8 +42,8 @@ final class FocusMonitor {
         catch(SecurityException ignored){}
     }
     private void clear(String message,boolean notify){
-        overlay.reset(message);boolean wasActive=!activeKey.isEmpty();activeKey="";endAt=0;leaseAt=0;publish(message,0);
-        if(wasActive&&notify)announce("집중 모드 종료",message);
+        overlay.reset(message);boolean wasActive=!activeKey.isEmpty(),wasNight=activeKey.startsWith("night:");activeKey="";endAt=0;leaseAt=0;publish(message,0);
+        if(wasActive&&notify&&!wasNight)announce("집중 모드 종료",message);
     }
     void disable(){
         settings.edit().putBoolean("enabled",false).putLong("revision",settings.getLong("revision",0)+1).apply();
@@ -79,7 +79,11 @@ final class FocusMonitor {
                     ||!base.equals(config.getString("address",""))||!token.equals(config.getString("token","")))return;
                 if(response==null){clear("서버 연결 실패 · 집중 모드 해제",true);return;}
                 JSONObject block=response.optJSONObject("active");
-                if(block==null||"timetable".equals(block.optString("source"))||!theme.equals(block.optString("theme"))){clear("선택한 테마 시간 대기 중",true);return;}
+                JSONObject plan=response.optJSONObject("plan_status");
+                JSONObject night=settings.getBoolean("night_enabled",false)&&plan!=null?plan.optJSONObject("night"):null;
+                boolean isNight=night!=null;
+                if(isNight)block=night;
+                if(block==null||(!isNight&&("timetable".equals(block.optString("source"))||!theme.equals(block.optString("theme"))))){clear("선택한 테마 시간 대기 중",true);return;}
                 long serverTime=response.optLong("server_time",0),finish=block.optLong("occurrence_end",0);
                 long remaining=finish-serverTime;
                 if(serverTime<=0||remaining<=0||remaining>86400){clear("시간 정보 오류 · 집중 모드 해제",true);return;}
@@ -88,9 +92,9 @@ final class FocusMonitor {
                 if(changed&&!activeKey.isEmpty())clear("이전 시간 블록 종료",true);
                 activeKey=key;endAt=received+remaining*1000;leaseAt=received+25000;
                 if(SystemClock.elapsedRealtime()>=Math.min(endAt,leaseAt)){clear("시간 블록 종료",false);return;}
-                String title=block.optString("theme")+" · "+block.optString("title");
+                String title=isNight?"취침 시간":block.optString("theme")+" · "+block.optString("title");
                 publish("집중 중: "+title,Math.min(endAt,leaseAt));
-                if(changed)announce("집중 모드 시작",title+" · 허용 앱만 사용 · 두 권한 필요");
+                if(changed&&!isNight)announce("집중 모드 시작",title+" · 허용 앱만 사용 · 두 권한 필요");
             });
         });
     }
