@@ -48,8 +48,8 @@ public class CalendarActivity extends Activity {
         resetMain=RoutineUi.button(root,"Main 일정 초기화");RoutineUi.styleButton(resetMain,"삭제");resetMain.setOnClickListener(v->resetMain());
         LinearLayout nav=new LinearLayout(this);root.addView(nav);
         Button prev=new Button(this);prev.setText("‹");RoutineUi.styleButton(prev,"");RoutineUi.rowButton(nav,prev);prev.setOnClickListener(v->move(-1));
-        mode=new Button(this);mode.setText(weekly?"주간":"월간");RoutineUi.styleButton(mode,"");RoutineUi.rowButton(nav,mode);mode.setOnClickListener(v->{weekly=!weekly;mode.setText(weekly?"주간":"월간");loadRange();});
-        Button today=new Button(this);today.setText("오늘");RoutineUi.styleButton(today,"");RoutineUi.rowButton(nav,today);today.setOnClickListener(v->{selected=LocalDate.now(DeadlineDay.KST);loadRange();});
+        mode=new Button(this);mode.setText(weekly?"주간":"월간");RoutineUi.styleButton(mode,"");RoutineUi.rowButton(nav,mode);mode.setOnClickListener(v->{if(busy)return;weekly=!weekly;mode.setText(weekly?"주간":"월간");loadRange();});
+        Button today=new Button(this);today.setText("오늘");RoutineUi.styleButton(today,"");RoutineUi.rowButton(nav,today);today.setOnClickListener(v->{if(busy)return;selected=LocalDate.now(DeadlineDay.KST);loadRange();});
         Button next=new Button(this);next.setText("›");RoutineUi.styleButton(next,"");RoutineUi.rowButton(nav,next);next.setOnClickListener(v->move(1));
         heading=RoutineUi.label(root,"",21);
         status=RoutineUi.label(root,"",14);
@@ -58,7 +58,7 @@ public class CalendarActivity extends Activity {
         details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);root.addView(details);
         openDay=RoutineUi.button(root,"이 날짜의 메인 시간표 열기");openDay.setOnClickListener(v->{if(!branch.equals("main"))return;startActivity(new Intent(this,MainActivity.class).putExtra("calendar_day",selected.toString()).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();});
         RoutineUi.button(root,"일정 파일 가져오기 / 관리").setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class)));
-        RoutineUi.button(root,"새로고침").setOnClickListener(v->loadBranches());
+        RoutineUi.button(root,"새로고침").setOnClickListener(v->{if(!busy)loadBranches();});
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
             public void onNothingSelected(android.widget.AdapterView<?> p){}
             public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){
@@ -94,7 +94,7 @@ public class CalendarActivity extends Activity {
         branchInfo.setText(x==null?"Main · 실제 적용되는 일정":(pending?"검토용 · 아직 알림 및 집중 모드에 반영되지 않음":"병합된 원본 스냅샷")+"\n일정 "+x.optInt("blocks")+"개 · 계획 "+x.optInt("plans")+"일 · 수업 "+x.optInt("classes")+"개 · 미지원 "+x.optInt("skipped"));
     }
     private LocalDate start(){LocalDate d=weekly?selected:selected.withDayOfMonth(1);return d.minusDays(d.getDayOfWeek().getValue()-1);}
-    private void move(int n){selected=weekly?selected.plusWeeks(n):selected.plusMonths(n);loadRange();}
+    private void move(int n){if(busy)return;selected=weekly?selected.plusWeeks(n):selected.plusMonths(n);loadRange();}
     private void loadRange(){
         LocalDate first=start();int count=weekly?7:42;String id=branch;int request=++generation;
         busy=true;days=new JSONArray();grid.removeAllViews();details.removeAllViews();updateControls();status.setText("조회 중…");
@@ -158,7 +158,7 @@ public class CalendarActivity extends Activity {
             dialog.dismiss();resetIdentity=identity();Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"MyRoutine-before-reset-"+LocalDateTime.now(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))+".json");startActivityForResult(i,RESET_EXPORT);
         }));dialog.show();
     }
-    private String identity(){return config.getString("address","")+"\n"+config.getString("token","");}
+    private String identity(){return EvidenceUpload.sha((config.getString("address","")+"\n"+config.getString("token","")).getBytes(StandardCharsets.UTF_8));}
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
         if(req!=RESET_EXPORT)return;

@@ -190,6 +190,11 @@ class HTTPTests(unittest.TestCase):
         payload={'branch':'main','confirm':'Main 초기화'}
         self.assertEqual(self.call('/api/calendar/reset',payload,auth=False)[0],401)
         self.assertEqual(self.call('/api/calendar/reset',{'branch':'main'})[0],400)
+        self.assertEqual(self.call('/api/calendar/reset',payload)[0],400)
+        self.assertEqual(self.call('/api/calendar/reset/prepare',{'branch':'main'},auth=False)[0],401)
+        code,backup=self.call('/api/calendar/reset/prepare',{'branch':'main'})
+        self.assertEqual(code,200);self.assertEqual(backup['format'],'json')
+        payload['digest']=backup['digest']
         code,out=self.call('/api/calendar/reset',payload)
         self.assertEqual(code,200);self.assertTrue(out['ok'])
     def test_http_flow(self):
