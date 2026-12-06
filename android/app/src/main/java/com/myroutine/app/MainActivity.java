@@ -22,12 +22,15 @@ public class MainActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private int requestId=0; private long lastLoad=0; private boolean loading=false;
     private JSONArray items=new JSONArray();
+    private static final int BLOCK_CAMERA=74;
+    private String pendingPhoto;
     private SharedPreferences prefs,focus;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){render();if(System.currentTimeMillis()-lastLoad>30000&&!loading)loadAgenda();handler.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle state){
         super.onCreate(state);prefs=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
         ReminderService.channels(this);
+        if(state!=null)pendingPhoto=state.getString("pendingPhoto");
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);scroll.addView(root);setContentView(scroll);
         RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});scroll.requestApplyInsets();}
@@ -90,26 +93,44 @@ public class MainActivity extends Activity {
     }
     private String clock(long t){return Instant.ofEpochSecond(t).atZone(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("HH:mm"));}
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
-        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("skipped"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
+        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
     private void renderAgenda(){
         agenda.removeAllViews();if(items.length()==0){RoutineUi.label(agenda,"등록된 일정 없음",15);return;}
         for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null)continue;LinearLayout card=RoutineUi.card(agenda);
             String theme=x.optString("theme"),group=theme.split(" / ")[0];int color=switch(group){case "공부"->0xff5884c4;case "자기관리"->0xff51a477;case "교류"->0xffcb9860;case "스포츠"->0xff9b78c2;case "행정"->0xffbf766a;default->RoutineUi.MUTED;};
-            TextView tm=RoutineUi.label(card,clock(x.optLong("start"))+" ~ "+clock(x.optLong("end"))+"  ·  "+theme,14);tm.setTextColor(color);
+            TextView tm=RoutineUi.label(card,(x.optBoolean("all_day")?"종일":clock(x.optLong("start"))+" ~ "+clock(x.optLong("end")))+"  ·  "+theme,14);tm.setTextColor(color);
             TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (휴강)":""),20);
-            if(x.optLong("end")<System.currentTimeMillis()/1000||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
+            if((!x.optBoolean("all_day")&&x.optLong("end")<System.currentTimeMillis()/1000)||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);
             if(!details.isEmpty())RoutineUi.label(card,details,14);
-            if(x.optString("source").equals("block"))card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
+            if(x.optString("source").equals("block")){
+                card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
+                if(x.optBoolean("photo")&&!x.optBoolean("all_day")){
+                    String name="block-photo-"+x.optString("id").replaceAll("[^a-zA-Z0-9]","")+"-"+x.optLong("start")+".jpg";
+                    java.io.File file=new java.io.File(getFilesDir(),name);
+                    if(file.exists()){ImageView view=new ImageView(this);view.setAdjustViewBounds(true);view.setMaxHeight(RoutineUi.dp(this,160));view.setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath()));card.addView(view);
+                        RoutineUi.button(card,"첨부 사진 삭제").setOnClickListener(v->{if(file.delete())renderAgenda();});}
+                    RoutineUi.button(card,file.exists()?"사진 다시 촬영":"사진 촬영 · 본폰에만 저장").setOnClickListener(v->{try{pendingPhoto=name;startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),BLOCK_CAMERA);}catch(Exception e){pendingPhoto=null;agendaStatus.setText("카메라를 열 수 없습니다.");}});
+                }
+            }
             if(x.optString("source").equals("class")){
                 card.setOnClickListener(v->go(TimetableActivity.class));
                 final LocalDate occurrenceDay=selected;
                 RoutineUi.button(card,x.optBoolean("skipped")?"수업 복원":"이날 휴강").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());
             }
             if(x.optString("source").equals("deadline"))card.setOnClickListener(v->go(DeadlineActivity.class));
-            if(x.optString("source").equals("plan"))card.setOnClickListener(v->go(PlanActivity.class));
+            if(x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
         }
+    }
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingPhoto",pendingPhoto);}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);if(request!=BLOCK_CAMERA)return;String name=pendingPhoto;pendingPhoto=null;
+        if(result!=RESULT_OK||name==null||!name.matches("block-photo-[a-zA-Z0-9]+-[0-9]+[.]jpg")||data==null||data.getExtras()==null)return;
+        Object image=data.getExtras().get("data");if(!(image instanceof android.graphics.Bitmap))return;
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(getFilesDir(),name))){
+            ((android.graphics.Bitmap)image).compress(android.graphics.Bitmap.CompressFormat.JPEG,85,out);renderAgenda();agendaStatus.setText("사진 첨부 완료 · 본폰에만 저장");
+        }catch(Exception e){agendaStatus.setText("사진 저장 실패");}
     }
     private void classException(JSONObject x,LocalDate day){
         String base=prefs.getString("address",""),key=prefs.getString("token","");

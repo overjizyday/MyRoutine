@@ -1,0 +1,43 @@
+import tempfile
+import unittest
+from pathlib import Path
+from server.server import Store
+
+class PlanUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.s=Store(Path(self.tmp.name)/'db')
+    def test_coverage_overlap_and_all_day(self):
+        items=[dict(title='수면',start=0,end=480),dict(title='공부',start=400,end=1200),dict(title='생일',kind='all_day')]
+        self.s.save_plan('2027-01-02',items,True)
+        p=self.s.plan('2027-01-02')
+        self.assertEqual(p['coverage'],1200)
+        self.assertEqual(p['gaps'],[dict(start=1200,end=1440)])
+        self.assertTrue(self.s.agenda('2027-01-02')['items'][0]['all_day'])
+    def test_theme_options_and_misc(self):
+        with self.assertRaises(ValueError): self.s.save_themes([dict(name='기타',children=['x'])])
+        self.s.save_themes([dict(name='공부',children=['전공'],options={'전공':{'lock':True,'photo':True}})])
+        self.s.save_plan('2027-01-02',[dict(title='공부',start=0,end=1200,theme='공부 / 전공')],True)
+        self.assertTrue(self.s.plan('2027-01-02')['items'][0]['lock'])
+    def test_habit_and_macro(self):
+        self.s.save_habits({'exercise':dict(enabled=True,since='2027-01-01',recommend=2,required=4)})
+        self.assertEqual(self.s.habit_status('2027-01-05')[1]['state'],'required')
+        with self.assertRaises(ValueError): self.s.save_plan('2027-01-05',[dict(title='계획',start=0,end=1200)],True)
+        self.s.save_plan('2027-01-05',[dict(title='운동',start=0,end=1200,habit='exercise',completed=True)],True)
+        self.assertEqual(self.s.habit_status('2027-01-06')[1]['state'],'normal')
+        m=dict(title='식사',theme='기타',start=720,duration=30,habit='')
+        self.assertEqual(self.s.save_macros([m]),[m])
+        self.assertEqual(self.s.macros(),[m])
+    def test_fixed_time_suggestions(self):
+        result=self.s.draft_suggestions('2027-01-02')
+        self.assertTrue(result['items'])
+        self.assertEqual(self.s.plan('2027-01-02')['items'],[])
+    def test_all_day_block(self):
+        from datetime import datetime
+        from server.server import KST
+        at=int(datetime(2027,1,2,tzinfo=KST).timestamp())
+        self.s.save_block('기타','생일',at,86400,'yearly',all_day=True)
+        self.assertTrue(self.s.agenda('2028-01-02')['items'][0]['all_day'])
+        self.assertEqual(self.s.plan('2028-01-02')['coverage'],0)
+        self.assertIsNone(self.s.blocks(at)['active'])

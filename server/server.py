@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.3: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.4: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -52,6 +52,9 @@ class Store:
             for name in ('professor','location','memo'):
                 if name not in columns:
                     db.execute("ALTER TABLE timetable ADD COLUMN "+name+" TEXT NOT NULL DEFAULT ''")
+            block_columns={r['name'] for r in db.execute('PRAGMA table_info(time_blocks)')}
+            for name,decl in [('lock','INTEGER'),('photo','INTEGER NOT NULL DEFAULT 0'),('all_day','INTEGER NOT NULL DEFAULT 0')]:
+                if name not in block_columns: db.execute('ALTER TABLE time_blocks ADD COLUMN '+name+' '+decl)
             db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
     @contextmanager
     def db(self):
@@ -68,20 +71,28 @@ class Store:
         sid=uuid.uuid4().hex
         with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
         return sid
-    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None):
+    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False):
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
         if type(start_at) is not int or not 0<=start_at<=4102444800: raise ValueError('잘못된 시작 시간')
-        if type(duration) is not int or not 60<=duration<=86400: raise ValueError('시간 길이는 1~1440분')
-        if repeat not in ('once','daily','weekly','weekdays'): raise ValueError('잘못된 반복')
+        if type(all_day) is not bool or (lock is not None and type(lock) is not bool) or (photo is not None and type(photo) is not bool): raise ValueError('일정 옵션 확인')
+        if all_day:
+            if type(duration) is not int or not 86400<=duration<=366*86400 or duration%86400 or datetime.fromtimestamp(start_at,KST).hour or datetime.fromtimestamp(start_at,KST).minute or datetime.fromtimestamp(start_at,KST).second or repeat not in ('once','yearly'): raise ValueError('종일 일정 날짜 및 반복 확인')
+            lock=False; photo=False
+        else:
+            if type(duration) is not int or not 60<=duration<=86400: raise ValueError('시간 길이는 1~1440분')
+            if repeat not in ('once','daily','weekly','weekdays'): raise ValueError('잘못된 반복')
+            defaults=self.theme_options(theme)
+            if lock is None: lock=defaults.get('lock')
+            if photo is None: photo=defaults.get('photo',False)
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if block_id is not None and not isinstance(block_id,str): raise ValueError('id 필요')
         with self.db() as db:
             if block_id is None:
                 block_id=uuid.uuid4().hex
-                db.execute('INSERT INTO time_blocks VALUES(?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority))
+                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day) VALUES(?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day)))
             else:
-                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,block_id)).rowcount
+                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),block_id)).rowcount
                 if not changed: return None
                 db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
         return block_id
@@ -170,7 +181,12 @@ class Store:
             return current
     def themes(self):
         with self.db() as db:
-            return json.loads(db.execute("SELECT value FROM routine_settings WHERE key='themes'").fetchone()[0])
+            themes=json.loads(db.execute("SELECT value FROM routine_settings WHERE key='themes'").fetchone()[0])
+        for t in themes:
+            if t['name']=='기타':
+                t['children']=[]
+                if 'options' in t: t['options']={k:v for k,v in t['options'].items() if k=='기타'}
+        return themes
     def save_themes(self, themes):
         if not isinstance(themes,list) or not 1<=len(themes)<=30: raise ValueError('대테마 1~30개')
         seen=set()
@@ -180,6 +196,9 @@ class Store:
             if not isinstance(name,str) or not name.strip() or len(name)>20 or '/' in name or name in seen: raise ValueError('대테마 이름 확인')
             if not isinstance(children,list) or len(children)>30: raise ValueError('소테마 형식 확인')
             if any(not isinstance(c,str) or not c.strip() or '/' in c or len(c)>17 for c in children) or len(set(children))!=len(children): raise ValueError('소테마 이름 확인')
+            if name.strip()=='기타' and children: raise ValueError('기타에는 소테마를 추가할 수 없습니다')
+            options=t.get('options',{})
+            if not isinstance(options,dict) or any(k not in [name]+children or not isinstance(v,dict) or any(flag not in ('lock','photo') or type(value) is not bool for flag,value in v.items()) for k,v in options.items()): raise ValueError('테마 옵션 확인')
             seen.add(name)
         with self.db() as db:
             db.execute("UPDATE routine_settings SET value=? WHERE key='themes'",(json.dumps(themes,ensure_ascii=False),))
@@ -198,6 +217,7 @@ class Store:
             else: db.execute('DELETE FROM class_exceptions WHERE class_id=? AND day=?',(cid,day))
     @staticmethod
     def block_starts(b, lo, hi):
+        if b['all_day']: return
         start=b['start_at']; repeat=b['repeat']
         if repeat=='once':
             if lo<=start<hi: yield start
@@ -215,8 +235,20 @@ class Store:
             rows.append(dict(source=source,id=id,title=title,theme=theme,start=start,end=end,**extra))
         with self.db() as db:
             for b in db.execute('SELECT * FROM time_blocks'):
+                if b['all_day']:
+                    first=datetime.fromtimestamp(b['start_at'],KST).date()
+                    begins=[first]
+                    if b['repeat']=='yearly':
+                        begins=[]
+                        for y in (d.year-1,d.year):
+                            if y<first.year: continue
+                            try: begins.append(first.replace(year=y))
+                            except ValueError: pass
+                    if any(begin<=d<begin+timedelta(days=b['duration']//86400) for begin in begins):
+                        add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False)
+                    continue
                 for start in self.block_starts(b,lo-b['duration']+1,hi):
-                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'])
+                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'],lock=None if b['lock'] is None else bool(b['lock']),photo=bool(b['photo']))
             for c in db.execute('SELECT * FROM timetable'):
                 if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
                     skipped=bool(db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone())
@@ -228,8 +260,9 @@ class Store:
                 if step: due+=max(0,(lo-due+step-1)//step)*step
                 if lo<=due<hi: add('reminder',item['id'],item['title'],'기존 알림',due,due)
         for i,p in enumerate(self.plan(day)['items']):
-            add('plan',str(i),p['title'],'하루 계획',lo+p['start']*60,lo+p['end']*60)
-        return {'day':day,'items':sorted(rows,key=lambda r:(r['start'],r['end'],r['title'])),'server_time':int(time.time())}
+            if p['kind']!='free':
+                add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',lo+p['start']*60,lo+p['end']*60,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False))
+        return {'day':day,'items':sorted(rows,key=lambda r:(not r.get('all_day',False),r['start'],r['end'],r['title'])),'server_time':int(time.time())}
     @staticmethod
     def occurrence(block,now):
         start=block['start_at']; repeat=block['repeat']
@@ -248,25 +281,136 @@ class Store:
         d=date.fromisoformat(day)
         if d.isoformat()!=day or not date(1970,1,1)<=d<=date(2101,1,1): raise ValueError('날짜 확인')
         return d
-    def save_plan(self,day,items,confirmed):
+    HABITS={'english':('영어 공부',1,3),'exercise':('운동',2,4),'shave':('면도',1,2),'nails':('손톱 확인·관리',7,14),'toenails':('발톱 확인·관리',14,28),'laundry':('세탁',4,7),'room':('방 청소',3,7),'bedding':('침구 세탁',7,14),'hair':('머리 자르기',28,42)}
+    def theme_options(self,theme):
+        group,_,child=theme.partition(' / ')
+        for t in self.themes():
+            if t['name']==group: return t.get('options',{}).get(child or group,{})
+        return {}
+    def setting(self,key,default):
+        with self.db() as db:
+            row=db.execute('SELECT value FROM routine_settings WHERE key=?',(key,)).fetchone()
+        return json.loads(row['value']) if row else default
+    def put_setting(self,key,value):
+        with self.db() as db:
+            db.execute('INSERT OR REPLACE INTO routine_settings VALUES(?,?)',(key,json.dumps(value,ensure_ascii=False)))
+    def macros(self):
+        return self.setting('macros',[
+            dict(title='수면',theme='기타',start=0,duration=480,habit=''),
+            dict(title='식사',theme='기타',start=720,duration=30,habit=''),
+            dict(title='전공 공부',theme='공부 / 전공',start=840,duration=90,habit=''),
+            dict(title='영어 공부',theme='공부 / 영어',start=1140,duration=20,habit='english'),
+            dict(title='운동',theme='자기관리 / 운동',start=1020,duration=45,habit='exercise'),
+            dict(title='면도',theme='자기관리 / 청결',start=420,duration=5,habit='shave'),
+            dict(title='손톱 확인·관리',theme='자기관리 / 청결',start=1260,duration=5,habit='nails'),
+            dict(title='발톱 확인·관리',theme='자기관리 / 청결',start=1265,duration=5,habit='toenails'),
+            dict(title='아침 루틴',theme='자기관리 / 청결',start=425,duration=30,habit=''),
+            dict(title='취침 준비',theme='자기관리 / 청결',start=1350,duration=30,habit='')])
+    def save_macros(self,macros):
+        if not isinstance(macros,list) or len(macros)>50: raise ValueError('매크로 최대 50개')
+        clean=[]
+        for m in macros:
+            if not isinstance(m,dict): raise ValueError('매크로 형식')
+            title,theme,start,duration,habit=(m.get(k) for k in ('title','theme','start','duration','habit'))
+            if not isinstance(title,str) or not title.strip() or len(title)>100 or not isinstance(theme,str) or len(theme)>40 or type(start) is not int or type(duration) is not int or not 0<=start<1440 or not 1<=duration<=1440 or start+duration>1440 or habit not in ('',*self.HABITS): raise ValueError('매크로 이름, 기본 시각, 길이 확인 (자정 이내)')
+            clean.append(dict(title=title.strip(),theme=theme,start=start,duration=duration,habit=habit))
+        self.put_setting('macros',clean)
+        return clean
+    def save_habits(self,values):
+        if not isinstance(values,dict): raise ValueError('반복 설정 확인')
+        for k,v in values.items():
+            if k not in self.HABITS or not isinstance(v,dict) or type(v.get('recommend')) is not int or type(v.get('required')) is not int or not 1<=v['recommend']<=v['required']<=365 or type(v.get('enabled')) is not bool: raise ValueError('반복 주기 확인')
+            self.plan_date(v.get('since'))
+        self.put_setting('habits',values)
+    def habit_status(self,day):
+        d=self.plan_date(day); settings=self.setting('habits',{})
+        with self.db() as db:
+            rows=db.execute('SELECT day,items FROM daily_plans WHERE day<? ORDER BY day',(day,)).fetchall()
+        done={k:set() for k in self.HABITS}
+        for row in rows:
+            for i in json.loads(row['items']):
+                if i.get('habit') in done and i.get('completed') is True: done[i['habit']].add(date.fromisoformat(row['day']))
+        result=[]
+        for k,(title,soft,hard) in self.HABITS.items():
+            v=settings.get(k,{}); enabled=v.get('enabled',False); since=date.fromisoformat(v.get('since',day))
+            soft=v.get('recommend',soft); hard=v.get('required',hard)
+            last=max(done[k],default=since); age=max(0,(d-last).days)
+            count=sum(1 for x in done[k] if d-timedelta(days=6)<=x<d)
+            due=enabled and (age>=hard or (k=='exercise' and (d-since).days>=7 and count<2))
+            result.append(dict(id=k,title=title,enabled=enabled,since=since.isoformat(),recommend=soft,required=hard,age=age,week_count=count,state='required' if due else 'recommended' if enabled and age>=soft else 'normal'))
+        return result
+    def plan_coverage(self,day,items):
+        d=self.plan_date(day); lo=int(datetime.combine(d,datetime.min.time(),KST).timestamp()); hi=lo+86400
+        spans=[(i['start'],i['end']) for i in items if i.get('kind','normal')=='normal']
+        with self.db() as db:
+            for b in db.execute('SELECT * FROM time_blocks'):
+                for start in self.block_starts(b,lo-b['duration']+1,hi): spans.append((max(0,(start-lo)//60),min(1440,(start+b['duration']-lo)//60)))
+            for c in db.execute('SELECT * FROM timetable'):
+                if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()) and not db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone(): spans.append((c['start_min'],c['end_min']))
+        covered=set()
+        for a,b in spans: covered.update(range(max(0,a),min(1440,b)))
+        gaps=[]; start=None
+        for minute in range(1441):
+            if minute<1440 and minute not in covered:
+                if start is None: start=minute
+            elif start is not None:
+                gaps.append(dict(start=start,end=minute)); start=None
+        return len(covered),gaps
+    def draft_suggestions(self,day):
+        plan=self.plan(day); items=plan['items']; _,gaps=self.plan_coverage(day,items)
+        required={h['id'] for h in self.habit_status(day) if h['state']=='required'}
+        recommended={h['id'] for h in self.habit_status(day) if h['state']=='recommended'}
+        present={i.get('habit') for i in items if i['kind']=='normal'}
+        macros=self.macros()
+        candidates=[m for m in macros if m['habit'] in required and m['habit'] not in present]
+        candidates += [m for m in macros if m['title'] in ('수면','식사','아침 루틴','취침 준비') or (m['habit'] in recommended and m['habit'] not in present)]
+        additions=[]; conflicts=[]
+        for m in candidates:
+            if m['habit'] and m['habit'] in present: continue
+            start=m['start']; end=start+m['duration']
+            if not any(g['start']<=start and end<=g['end'] for g in gaps):
+                conflicts.append(m['title']); continue
+            o=self.theme_options(m['theme'])
+            item=dict(id=uuid.uuid4().hex,title=m['title'],theme=m['theme'],habit=m['habit'],start=start,end=end,kind='normal',lock=o.get('lock',False),photo=o.get('photo',False),completed=False)
+            if len(items)+len(additions)>=40: break
+            additions.append(item); present.add(m['habit'])
+            _,gaps=self.plan_coverage(day,items+additions)
+        return dict(items=additions,conflicts=conflicts)
+    def save_plan(self,day,items,confirmed,exception=''):
         self.plan_date(day)
         if type(confirmed) is not bool or not isinstance(items,list) or len(items)>40: raise ValueError('계획 형식 확인')
-        clean=[]
+        if not isinstance(exception,str) or len(exception)>200: raise ValueError('예외 사유 확인')
+        clean=[]; seen_ids=set()
         for item in items:
             if not isinstance(item,dict): raise ValueError('계획 항목 확인')
             title=item.get('title'); start=item.get('start'); end=item.get('end'); kind=item.get('kind','normal')
             if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
-            if type(start) is not int or type(end) is not int or not 0<=start<end<=1440: raise ValueError('시작/종료 시간 확인')
-            if kind not in ('normal','free'): raise ValueError('종류 확인')
-            clean.append({'title':title.strip(),'start':start,'end':end,'kind':kind})
+            if kind not in ('normal','free','all_day'): raise ValueError('종류 확인')
+            if kind=='all_day': start=end=0
+            elif type(start) is not int or type(end) is not int or not 0<=start<end<=1440: raise ValueError('시작/종료 시간 확인')
+            theme=item.get('theme',''); habit=item.get('habit',''); uid=item.get('id') or uuid.uuid4().hex
+            if not isinstance(theme,str) or len(theme)>40 or habit not in ('',*self.HABITS) or not isinstance(uid,str) or len(uid)>64 or not uid.isalnum() or uid in seen_ids: raise ValueError('일정 테마, 반복 또는 ID 확인')
+            seen_ids.add(uid); defaults=self.theme_options(theme)
+            lock=item.get('lock',defaults.get('lock',False)); photo=item.get('photo',defaults.get('photo',False)); completed=item.get('completed',False)
+            if any(type(x) is not bool for x in (lock,photo,completed)): raise ValueError('일정 옵션 확인')
+            clean.append(dict(title=title.strip(),start=start,end=end,kind=kind,id=uid,theme=theme,habit=habit if kind=='normal' else '',lock=lock if kind=='normal' else False,photo=photo if kind=='normal' else False,completed=completed if kind=='normal' else False))
+        coverage,_=self.plan_coverage(day,clean)
+        missing=[h['title'] for h in self.habit_status(day) if h['state']=='required' and not any(i['habit']==h['id'] and i['kind']=='normal' for i in clean)]
+        if confirmed and not exception.strip():
+            if coverage<1200: raise ValueError('최소 20시간 계획 필요 (현재 %d분)'%coverage)
+            if missing: raise ValueError('필수 계획 누락: '+', '.join(missing))
         clean.sort(key=lambda x:(x['start'],x['end'],x['title']))
         with self.db() as db:
             db.execute('INSERT INTO daily_plans VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET items=excluded.items,confirmed=excluded.confirmed,updated=excluded.updated',
                        (day,json.dumps(clean,ensure_ascii=False),int(confirmed),int(time.time())))
+            db.execute('INSERT OR REPLACE INTO routine_settings VALUES(?,?)',('plan_exception:'+day,json.dumps(exception,ensure_ascii=False)))
     def plan(self,day):
         self.plan_date(day)
         with self.db() as db: row=db.execute('SELECT * FROM daily_plans WHERE day=?',(day,)).fetchone()
-        return {'day':day,'items':json.loads(row['items']) if row else [],'confirmed':bool(row['confirmed']) if row else False,'updated':row['updated'] if row else 0}
+        items=json.loads(row['items']) if row else []
+        for index,i in enumerate(items): i.setdefault('id',hashlib.sha256((day+':'+str(index)).encode()).hexdigest()[:32])
+        coverage,gaps=self.plan_coverage(day,items)
+        return {'day':day,'items':items,'confirmed':bool(row['confirmed']) if row else False,'updated':row['updated'] if row else 0,'coverage':coverage,'gaps':gaps,'exception':self.setting('plan_exception:'+day,'')}
     def plan_status(self,now=None):
         now=int(time.time()) if now is None else now
         local=datetime.fromtimestamp(now,KST); today=local.date(); minute=local.hour*60+local.minute
@@ -288,13 +432,20 @@ class Store:
                         end=min(end,int(datetime.combine(end_day,datetime.min.time(),KST).timestamp())+x['start']*60)
             if not free and end>now:
                 night={'id':'night:'+start_day.isoformat(),'title':'취침 시간','occurrence_start':start,'occurrence_end':end}
-        return {'today':current,'tomorrow':tomorrow,'needs_plan':minute>=1320 and not tomorrow['confirmed'],'free_now':bool(free),'night':night,'server_time':now}
+        lo=int(datetime.combine(today,datetime.min.time(),KST).timestamp()); planned=None
+        for item in current['items']:
+            if current['confirmed'] and item.get('kind')=='normal' and item.get('lock') and item['start']<=minute<item['end']:
+                planned=dict(id='plan:'+item['id'],theme=item.get('theme',''),title=item['title'],occurrence_start=lo+item['start']*60,occurrence_end=lo+item['end']*60)
+                break
+        return {'today':current,'tomorrow':tomorrow,'needs_plan':minute>=1320 and not tomorrow['confirmed'],'free_now':bool(free),'night':night,'planned_focus':planned,'server_time':now}
     def blocks(self,now=None):
         now=int(time.time()) if now is None else now
         with self.db() as db:
             blocks=[dict(r) for r in db.execute('SELECT * FROM time_blocks ORDER BY start_at,id')]
         active=[]
         for b in blocks:
+            b['lock']=None if b['lock'] is None else bool(b['lock']); b['photo']=bool(b['photo']); b['all_day']=bool(b['all_day'])
+            if b['all_day']: continue
             start=self.occurrence(b,now)
             if start is not None:
                 active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
@@ -435,16 +586,17 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/pending': return self.respond(200,{'events':s.pending()})
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
                 if path=='/api/plans': return self.respond(200,s.plan_status())
+                if path=='/api/macros': return self.respond(200,{'macros':s.macros()})
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
                 if path=='/api/blocks': return self.respond(200,s.blocks())
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.3','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.4','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=16384: return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=65536: return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path=='/api/app-settings':
@@ -454,10 +606,15 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/agenda': return self.respond(200,s.agenda(data.get('day')))
                 if path=='/api/timetable/skip':
                     s.skip_class(data.get('id'),data.get('day'),data.get('skip')); return self.respond(200,{'ok':True})
+                if path=='/api/macros': return self.respond(200,{'macros':s.save_macros(data.get('macros'))})
+                if path=='/api/habits': return self.respond(200,{'habits':s.habit_status(data.get('day'))})
+                if path=='/api/habits/settings':
+                    s.save_habits(data.get('settings')); return self.respond(200,{'habits':s.habit_status(data.get('day'))})
                 if path=='/api/plans':
-                    s.save_plan(data.get('day'),data.get('items'),data.get('confirmed'))
+                    s.save_plan(data.get('day'),data.get('items'),data.get('confirmed'),data.get('exception',''))
                     return self.respond(200,s.plan(data['day']))
                 if path=='/api/plans/get': return self.respond(200,s.plan(data.get('day')))
+                if path=='/api/plans/suggest': return self.respond(200,s.draft_suggestions(data.get('day')))
                 if path=='/api/deadlines':
                     did=s.save_deadline(data.get('title'),data.get('category'),data.get('course',''),data.get('due'),data.get('notes',''),data.get('offsets',[]),data.get('id'))
                     return self.respond(200 if data.get('id') else 201,{'id':did}) if did else self.respond(404,{'error':'없는 마감'})
@@ -473,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok=s.delete_class(data['id'])
                     return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/blocks':
-                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'))
+                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'),data.get('lock'),data.get('photo'),data.get('all_day',False))
                     return self.respond(200 if data.get('id') else 201,{'id':bid}) if bid else self.respond(404,{'error':'없는 시간 블록'})
                 if path=='/api/blocks/delete':
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')
@@ -524,7 +681,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.3 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.4 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
