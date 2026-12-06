@@ -147,7 +147,8 @@ class StoreTests(unittest.TestCase):
         items=[{'title':'공부','start':600,'end':720,'kind':'normal'}]
         self.s.save_plan('2026-12-06',items,False)
         self.assertTrue(self.s.plan_status(t)['needs_plan'])
-        self.s.save_plan('2026-12-06',[],True)
+        with self.assertRaises(ValueError): self.s.save_plan('2026-12-06',[],True)
+        self.s.save_plan('2026-12-06',[],True,exception='휴식일')
         self.assertFalse(Store(self.path).plan_status(t)['needs_plan'])
         self.assertTrue(self.s.plan('2026-12-06')['confirmed'])
     def test_night_and_confirmed_free_period(self):
@@ -160,7 +161,7 @@ class StoreTests(unittest.TestCase):
         item={'title':'약속','start':1410,'end':1440,'kind':'free'}
         self.s.save_plan('2026-12-05',[item],False)
         self.assertIsNotNone(self.s.plan_status(at('2026-12-05T23:45'))['night'])
-        self.s.save_plan('2026-12-05',[item],True)
+        self.s.save_plan('2026-12-05',[item],True,exception='예외 시험')
         self.assertEqual(self.s.plan_status(t)['night']['occurrence_end'],at('2026-12-05T23:30'))
         self.assertIsNone(self.s.plan_status(at('2026-12-05T23:30'))['night'])
         self.assertIsNotNone(self.s.plan_status(at('2026-12-06T00:00'))['night'])

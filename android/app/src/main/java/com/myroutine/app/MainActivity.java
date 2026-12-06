@@ -90,15 +90,15 @@ public class MainActivity extends Activity {
     }
     private String clock(long t){return Instant.ofEpochSecond(t).atZone(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("HH:mm"));}
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
-        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("skipped"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
+        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
     private void renderAgenda(){
         agenda.removeAllViews();if(items.length()==0){RoutineUi.label(agenda,"등록된 일정 없음",15);return;}
         for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null)continue;LinearLayout card=RoutineUi.card(agenda);
             String theme=x.optString("theme"),group=theme.split(" / ")[0];int color=switch(group){case "공부"->0xff5884c4;case "자기관리"->0xff51a477;case "교류"->0xffcb9860;case "스포츠"->0xff9b78c2;case "행정"->0xffbf766a;default->RoutineUi.MUTED;};
-            TextView tm=RoutineUi.label(card,clock(x.optLong("start"))+" ~ "+clock(x.optLong("end"))+"  ·  "+theme,14);tm.setTextColor(color);
+            TextView tm=RoutineUi.label(card,(x.optBoolean("all_day")?"종일":clock(x.optLong("start"))+" ~ "+clock(x.optLong("end")))+"  ·  "+theme,14);tm.setTextColor(color);
             TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (휴강)":""),20);
-            if(x.optLong("end")<System.currentTimeMillis()/1000||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
+            if((!x.optBoolean("all_day")&&x.optLong("end")<System.currentTimeMillis()/1000)||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);
             if(!details.isEmpty())RoutineUi.label(card,details,14);
             if(x.optString("source").equals("block"))card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
