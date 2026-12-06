@@ -15,6 +15,7 @@ except ImportError:
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
 HTML = Path(__file__).with_name('index.html')
+CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
 DEADLINES = Path(__file__).with_name('deadlines.html')
 PLANS = Path(__file__).with_name('plans.html')
@@ -749,6 +750,8 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path
         if method=='GET' and path=='/':
             return self.respond(200,HTML.read_bytes(),'text/html; charset=utf-8')
+        if method=='GET' and path=='/calendar':
+            return self.respond(200,CALENDAR.read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/timetable':
             return self.respond(200,TIMETABLE.read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/deadlines':

@@ -50,6 +50,7 @@
         <activity android:name=".FocusActivity" android:exported="false" />
         <activity android:name=".ThemeActivity" android:exported="false" />
         <activity android:name=".TimetableActivity" android:exported="false" />
+        <activity android:name=".CalendarActivity" android:exported="false" />
         <activity android:name=".BlockActivity" android:exported="false" />
         <activity android:name=".ScheduleActivity" android:exported="false" />
         <service android:name=".ReminderService" android:exported="false" android:foregroundServiceType="specialUse">

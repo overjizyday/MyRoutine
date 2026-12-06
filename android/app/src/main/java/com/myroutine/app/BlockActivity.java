@@ -88,7 +88,7 @@ public class BlockActivity extends Activity {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);repeat.setAdapter(adapter);RoutineUi.spinner(repeat);RoutineUi.append(root,repeat,4,6);
         repeat.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){visibility();if(start!=null)showTime();}});
         save=button(root,"일정 저장");reset=button(root,"새 일정");refresh=button(root,"새로고침");
-        status=label(root,"",15);button(root,"일정 내보내기 (JSON / ICS)").setOnClickListener(v->chooseExport());button(root,"일정 가져오기 (JSON / ICS)").setOnClickListener(v->chooseImport());label(root,"등록된 일정",20);
+        status=label(root,"",15);button(root,"일정 내보내기 (JSON / ICS)").setOnClickListener(v->chooseExport());button(root,"일정 가져오기 (JSON / ICS)").setOnClickListener(v->chooseImport());button(root,"캘린더 / 가져온 브랜치").setOnClickListener(v->startActivity(new Intent(this,CalendarActivity.class)));label(root,"등록된 일정",20);
         list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);root.addView(list);
         save.setOnClickListener(v->save());reset.setOnClickListener(v->reset());refresh.setOnClickListener(v->request(null,null,"조회 완료",false));
         reset();request(null,null,"조회 완료",false);
@@ -171,6 +171,12 @@ public class BlockActivity extends Activity {
                 }).show();});
         }
     }
+    private String fileName(Uri uri){
+        try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst())return c.getString(0);
+        }catch(Exception ignored){}
+        return "가져온 일정";
+    }
     private void chooseExport(){
         if(busy)return;new AlertDialog.Builder(this).setTitle("내보내기 형식").setItems(new String[]{"MyRoutine JSON (권장)","iCalendar (.ics)"},(d,w)->{
             exportFormat=w==0?"json":"ics";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(w==0?"application/json":"text/calendar").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"MyRoutine-calendar."+exportFormat);
@@ -178,7 +184,7 @@ public class BlockActivity extends Activity {
         }).show();
     }
     private void chooseImport(){
-        if(busy)return;new AlertDialog.Builder(this).setTitle("일정 가져오기").setMessage("기존 일정은 삭제하거나 덮어쓰지 않습니다. JSON은 일정 설정을 보존하고, ICS는 지원되는 일정만 가져옵니다.").setNegativeButton("취소",null).setPositiveButton("파일 선택",(d,w)->{
+        if(busy)return;new AlertDialog.Builder(this).setTitle("일정 가져오기").setMessage("가져온 파일을 별도 캘린더 브랜치에 저장합니다. 검토 후 직접 병합할 때만 메인 일정에 추가됩니다.").setNegativeButton("취소",null).setPositiveButton("파일 선택",(d,w)->{
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);
         }).show();
     }
@@ -189,7 +195,7 @@ public class BlockActivity extends Activity {
         if(base.isEmpty()||token.isEmpty()){status.setText("서버 연결 필요");return;}
         busy=true;save.setEnabled(false);refresh.setEnabled(false);reset.setEnabled(false);status.setText(req==EXPORT?"일정 파일 저장 중":"일정 가져오는 중");
         worker.execute(()->{
-            String message;boolean imported=false;
+            String message;boolean imported=false;String importedBranch="",importedDay="";
             try{
                 if(req==EXPORT){
                     JSONObject response=Api.request(this,base,token,"/api/calendar/export",new JSONObject().put("format",format));
@@ -202,13 +208,13 @@ public class BlockActivity extends Activity {
                     }
                     String content=new String(out.toByteArray(),StandardCharsets.UTF_8);if(content.startsWith("\ufeff"))content=content.substring(1);
                     String type=content.trim().startsWith("{")?"json":"ics";
-                    JSONObject response=Api.request(this,base,token,"/api/calendar/import",new JSONObject().put("format",type).put("content",content));
-                    message="가져오기 완료: 일정 "+response.optInt("blocks")+"개, 하루 계획 "+response.optInt("plans")+"일, 수업 "+response.optInt("classes")+"개 · 중복 "+response.optInt("duplicates")+" · 미지원 "+response.optInt("skipped");
+                    JSONObject response=Api.request(this,base,token,"/api/calendar/import",new JSONObject().put("format",type).put("content",content).put("name",fileName(uri)));
+                    importedBranch=response.getString("id");importedDay=response.getString("first_day");message="검토 브랜치 생성: 일정 "+response.optInt("blocks")+"개, 하루 계획 "+response.optInt("plans")+"일, 수업 "+response.optInt("classes")+"개 · 미지원 "+response.optInt("skipped");
                     JSONArray warnings=response.optJSONArray("warnings");if(warnings!=null&&warnings.length()>0)message+="\n"+warnings.toString();
                     imported=true;
                 }
             }catch(Exception e){message="파일 처리 실패: "+e.getMessage();}
-            String msg=message;boolean reload=imported;runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;save.setEnabled(true);refresh.setEnabled(true);reset.setEnabled(true);status.setText(msg);if(reload){new AlertDialog.Builder(this).setTitle("가져오기 결과").setMessage(msg).setPositiveButton("확인",null).show();request(null,null,msg,false);}});
+            String msg=message,branch=importedBranch,day=importedDay;boolean reload=imported;runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;save.setEnabled(true);refresh.setEnabled(true);reset.setEnabled(true);status.setText(msg);if(reload)startActivity(new Intent(this,CalendarActivity.class).putExtra("branch",branch).putExtra("day",day));});
         });
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}

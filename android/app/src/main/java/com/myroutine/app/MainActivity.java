@@ -46,10 +46,11 @@ public class MainActivity extends Activity {
         ddayCard.setOnClickListener(v->advanceBanner(1,true));
         ddayCard.setOnTouchListener(new View.OnTouchListener(){float x;public boolean onTouch(View v,android.view.MotionEvent e){if(e.getAction()==android.view.MotionEvent.ACTION_DOWN){x=e.getX();return true;}if(e.getAction()==android.view.MotionEvent.ACTION_UP){float delta=e.getX()-x;if(Math.abs(delta)>RoutineUi.dp(MainActivity.this,35))advanceBanner(delta<0?1:-1,true);else v.performClick();return true;}return true;}});
         requestedCompletion=getIntent().getStringExtra("complete_key");
+        if(requestedCompletion==null)try{String d=getIntent().getStringExtra("calendar_day");if(d!=null)selected=LocalDate.parse(d);}catch(Exception ignored){}
         date=RoutineUi.label(root,"",21);
         LinearLayout days=new LinearLayout(this);root.addView(days);
         for(String name:new String[]{"‹","오늘","캘린더","›"}){Button b=new Button(this);b.setText(name);RoutineUi.styleButton(b,name);RoutineUi.rowButton(days,b);
-            b.setOnClickListener(v->{if(name.equals("캘린더"))new DatePickerDialog(this,(d,y,mo,day)->choose(LocalDate.of(y,mo+1,day)),selected.getYear(),selected.getMonthValue()-1,selected.getDayOfMonth()).show();
+            b.setOnClickListener(v->{if(name.equals("캘린더"))startActivity(new Intent(this,CalendarActivity.class).putExtra("day",selected.toString()));
                 else choose(name.equals("오늘")?LocalDate.now(DeadlineDay.KST):selected.plusDays(name.equals("‹")?-1:1));});}
         LinearLayout hero=RoutineUi.card(root);hero.setBackground(RoutineUi.shape(this,RoutineUi.ACCENT,0,20));
         TextView eyebrow=RoutineUi.label(hero,"현재 / 다음 일정",13);eyebrow.setTextColor(0xffd1ebe2);
@@ -66,7 +67,7 @@ public class MainActivity extends Activity {
         if(prefs.getString("token","").isEmpty())RoutineUi.button(root,"서버 연결 시작").setOnClickListener(v->connection());
         render();
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);requestedCompletion=intent.getStringExtra("complete_key");if(requestedCompletion!=null)choose(LocalDate.now(DeadlineDay.KST));}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);requestedCompletion=intent.getStringExtra("complete_key");if(requestedCompletion!=null)choose(LocalDate.now(DeadlineDay.KST));else try{String d=intent.getStringExtra("calendar_day");if(d!=null)choose(LocalDate.parse(d));}catch(Exception ignored){}}
     private void go(Class<?> cls){startActivity(new Intent(this,cls));}
     private void menu(LinearLayout root,String number,String title,String detail,Class<?> cls){
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);RoutineUi.card(root,row);

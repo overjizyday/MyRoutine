@@ -40,7 +40,7 @@ final class Api {
             if(data!=null){ c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type","application/json"); byte[] b=data.toString().getBytes(StandardCharsets.UTF_8); c.setFixedLengthStreamingMode(b.length); try(OutputStream out=c.getOutputStream()){out.write(b);} }
             int code=c.getResponseCode(); if(code<200||code>=300) throw new IOException("HTTP "+code);
             try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
-                byte[] b=new byte[4096]; int n; while((n=in.read(b))!=-1){if(out.size()+n>(path.equals("/api/calendar/export")?12*1024*1024:1024*1024))throw new IOException("응답 크기 초과");out.write(b,0,n);} return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+                byte[] b=new byte[4096]; int n; while((n=in.read(b))!=-1){if(out.size()+n>(path.startsWith("/api/calendar/")?12*1024*1024:1024*1024))throw new IOException("응답 크기 초과");out.write(b,0,n);} return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
             }
         } finally {c.disconnect();}
     }
