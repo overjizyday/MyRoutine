@@ -51,9 +51,12 @@ public class FocusActivity extends Activity {
         button(root,"집중 모드 즉시 끄기").setOnClickListener(v->{
             prefs.edit().putBoolean("enabled",false).putLong("revision",prefs.getLong("revision",0)+1)
                 .putLong("deadline",0).putLong("end_at",0).putString("status","집중 모드 꺼짐").apply();
-            getSystemService(NotificationManager.class).cancel(41);render();
+            FocusDnd.release(this);getSystemService(NotificationManager.class).cancel(41);render();
         });
         button(root,"수신 서비스 다시 연결").setOnClickListener(v->startReception());
+        Switch dnd=new Switch(this);dnd.setText("집중 일정 중 자동 방해금지");dnd.setChecked(prefs.getBoolean("dnd_enabled",true));RoutineUi.append(root,dnd,4,4);dnd.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("dnd_enabled",on).apply();if(!on)FocusDnd.release(this);else if(!FocusDnd.granted(this))openSettings(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));});
+        button(root,"방해금지 권한 허용").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
+        label(root,"Android 10 이상 · MyRoutine 규칙만 제어합니다. 전화, 알람, 반복 발신과 즐겨찾기 연락처 메시지는 허용합니다. 시스템에서 직접 해제할 수 있습니다.",14);
         label(root,"허용 앱 (이 기기에만 저장)",20);
         apps=label(root,"",16);
         button(root,"허용 앱 선택").setOnClickListener(v->chooseApps());
@@ -112,7 +115,7 @@ public class FocusActivity extends Activity {
         state.setText(text);
         apps.setText("선택된 허용 앱: "+prefs.getStringSet("allowed",Collections.emptySet()).size()+"개");
         boolean usage=FocusOverlay.usageGranted(this),overlay=Settings.canDrawOverlays(this);
-        permissions.setText("사용 정보 접근: "+(usage?"허용":"미허용")+"\n다른 앱 위에 표시: "+(overlay?"허용":"미허용")+"\n앱 제한: "+(enabled&&usage&&overlay?"집중 시간 자동 적용":"꺼짐 / 권한 필요")+"\n현재 상태: "+prefs.getString("overlay_status","확인 대기")+"\n마지막 화면 해제 사유: "+prefs.getString("overlay_last_release","없음"));
+        permissions.setText("방해금지 접근: "+(FocusDnd.granted(this)?"허용":"미허용 / Android 10 이상 필요")+"\n방해금지: "+prefs.getString("dnd_status","대기")+"\n사용 정보 접근: "+(usage?"허용":"미허용")+"\n다른 앱 위에 표시: "+(overlay?"허용":"미허용")+"\n앱 제한: "+(enabled&&usage&&overlay?"집중 시간 자동 적용":"꺼짐 / 권한 필요")+"\n현재 상태: "+prefs.getString("overlay_status","확인 대기")+"\n마지막 화면 해제 사유: "+prefs.getString("overlay_last_release","없음"));
     }
     @Override protected void onResume(){super.onResume();handler.removeCallbacks(refresh);handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}

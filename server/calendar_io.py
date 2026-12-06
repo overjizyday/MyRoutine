@@ -382,7 +382,7 @@ def active_sets(store,day):
     return [(dict(r),json.loads(r['content'])) for r in rows]
 
 def set_uid(bid,source,original):
-    return hashlib.sha256((bid+':'+source+':'+original).encode()).hexdigest()[:32]
+    return original  # stable logical ID across activation, merge and completion history
 
 def all_day_starts(b,year):
     first=datetime.fromtimestamp(b['start_at'],KST).date()
@@ -444,3 +444,25 @@ def set_dday_blocks(store,day):
             seen.add(b['id'])
             result.append(dict(b,id=set_uid(meta['id'],'block',b['id']),set_first=meta['first_day'],set_last=meta['last_day']))
     return result
+
+
+def move_main_blocks(store,ids,name):
+    if not isinstance(ids,list) or not 1<=len(ids)<=1000 or any(not isinstance(x,str) for x in ids) or len(set(ids))!=len(ids):raise ValueError('이동할 일정 선택')
+    if not isinstance(name,str) or not name.strip() or len(name)>120:raise ValueError('세트 이름 확인')
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute('SELECT COUNT(*) FROM calendar_branches').fetchone()[0]>=30:raise ValueError('세트 최대 30개')
+        data=snapshot(store)
+        selected=[x for x in data['blocks'] if x['id'] in ids]
+        if len(selected)!=len(ids):raise ValueError('일정 변경됨 · 다시 선택하세요')
+        data.update(blocks=selected,plans=[],classes=[],class_exceptions=[])
+        content=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+        if len(content.encode())>5*1024*1024:raise ValueError('세트 파일 5MB 제한')
+        bid=uuid.uuid4().hex
+        summary=dict(blocks=len(selected),plans=0,classes=0,skipped=0,warnings=[],first_day=min(datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in selected),format='json')
+        db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',(bid,name.strip(),int(time.time()),content,json.dumps(summary,ensure_ascii=False)))
+        db.execute('INSERT INTO calendar_sets VALUES(?,1,\'\',\'\')',(bid,))
+        for x in selected:
+            db.execute('DELETE FROM time_blocks WHERE id=?',(x['id'],))
+            db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+x['id'],))
+    return dict(id=bid,name=name.strip(),enabled=True,**summary)

@@ -811,6 +811,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json')))
                 if path=='/api/calendar/import': return self.respond(201,calendar_io.stage_calendar(s,data.get('format'),data.get('content'),data.get('name','가져온 일정')))
                 if path=='/api/calendar/range': return self.respond(200,calendar_io.calendar_range(s,data.get('branch','main'),data.get('start'),data.get('days')))
+                if path=='/api/calendar/set/move': return self.respond(201,calendar_io.move_main_blocks(s,data.get('ids'),data.get('name')))
                 if path=='/api/calendar/set': return self.respond(200,calendar_io.configure_set(s,data.get('id'),data.get('enabled'),data.get('first_day',''),data.get('last_day','')))
                 if path=='/api/calendar/merge': return self.respond(200,calendar_io.merge_branch(s,data.get('id')))
                 if path=='/api/calendar/discard': return self.respond(200,calendar_io.discard_branch(s,data.get('id')))

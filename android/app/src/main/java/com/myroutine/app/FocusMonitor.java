@@ -14,6 +14,7 @@ final class FocusMonitor {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final FocusOverlay overlay;
+    private final FocusDnd dnd;
     private boolean closed,busy;
     private long nextPoll, endAt, leaseAt, appliedRevision=-1;
     private String activeKey="";
@@ -22,7 +23,7 @@ final class FocusMonitor {
     FocusMonitor(Context c){
         context=c;settings=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
         config=c.getSharedPreferences("config",Context.MODE_PRIVATE);
-        overlay=new FocusOverlay(c);
+        overlay=new FocusOverlay(c);dnd=new FocusDnd(c);
         c.getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel(CHANNEL,"집중 모드 시작 및 종료",NotificationManager.IMPORTANCE_DEFAULT));
         settings.edit().remove("last_poll_elapsed").putString("poll_detail","수신 서비스 시작").apply();
@@ -43,7 +44,7 @@ final class FocusMonitor {
         catch(SecurityException ignored){}
     }
     private void clear(String message,boolean notify){
-        overlay.reset(message);boolean wasActive=!activeKey.isEmpty(),wasNight=activeKey.startsWith("night:");activeKey="";endAt=0;leaseAt=0;publish(message,0);
+        dnd.clear();overlay.reset(message);boolean wasActive=!activeKey.isEmpty(),wasNight=activeKey.startsWith("night:");activeKey="";endAt=0;leaseAt=0;publish(message,0);
         if(wasActive&&notify&&!wasNight)announce("집중 모드 종료",message);
     }
     void disable(){
@@ -64,7 +65,7 @@ final class FocusMonitor {
             }
             if(!busy&&now>=nextPoll){nextPoll=now+10000;poll(revision);}
         }
-        overlay.tick(endAt,leaseAt);
+        overlay.tick(endAt,leaseAt);dnd.update(activeKey,Math.min(endAt,leaseAt));
         main.postDelayed(loop,1000);
     }
     private void poll(long revision){
