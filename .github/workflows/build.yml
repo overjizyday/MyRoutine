@@ -28,6 +28,7 @@ jobs:
               print('JS syntax OK:', path)
           PY
   android:
+    needs: server-tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

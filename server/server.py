@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.12: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.13: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -622,7 +622,7 @@ class Store:
         with self.db() as db:
             done={r['key'] for r in db.execute("SELECT key FROM occurrence_completions WHERE key LIKE 'block:%'")}
         active=[b for b in state['active_blocks'] if 'block:'+b['id']+':'+str(b['occurrence_start']) not in done]
-        return dict(version='0.10.12',server_time=state['server_time'],active_blocks=active,
+        return dict(version='0.10.13',server_time=state['server_time'],active_blocks=active,
                     plan_status=dict(planned_focus=plan['planned_focus'],night=plan['night']))
     @staticmethod
     def deadline_label(days):
@@ -777,7 +777,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.12','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.13','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path=='/api/calendar/import' else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
@@ -876,7 +876,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.12 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.13 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
