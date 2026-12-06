@@ -64,5 +64,5 @@ class PlanUpgradeTests(unittest.TestCase):
         state=self.s.focus_state(at)
         self.assertEqual(state['active_blocks'][0]['title'],'집중 일정')
         self.assertTrue(state['active_blocks'][0]['lock'])
-        self.assertEqual(state['version'],'0.10.7')
+        self.assertEqual(state['version'],'0.10.8')
         self.assertEqual(self.s.focus_state(at+3600)['active_blocks'],[])

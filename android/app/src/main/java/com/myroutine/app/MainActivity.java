@@ -109,9 +109,9 @@ public class MainActivity extends Activity {
                 if(x.optBoolean("photo")&&!x.optBoolean("all_day")){
                     String name="block-photo-"+x.optString("id").replaceAll("[^a-zA-Z0-9]","")+"-"+x.optLong("start")+".jpg";
                     java.io.File file=new java.io.File(getFilesDir(),name);
-                    if(file.exists()){ImageView view=new ImageView(this);view.setAdjustViewBounds(true);view.setMaxHeight(RoutineUi.dp(this,160));view.setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath()));card.addView(view);
+                    if(file.exists()){ImageView view=new ImageView(this);view.setAdjustViewBounds(true);view.setMaxHeight(RoutineUi.dp(this,160));view.setImageBitmap(PhotoCaptureActivity.thumbnail(file));card.addView(view);
                         RoutineUi.button(card,"첨부 사진 삭제").setOnClickListener(v->{if(file.delete())renderAgenda();});}
-                    RoutineUi.button(card,file.exists()?"사진 다시 촬영":"사진 촬영 · 본폰에만 저장").setOnClickListener(v->{try{pendingPhoto=name;startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),BLOCK_CAMERA);}catch(Exception e){pendingPhoto=null;agendaStatus.setText("카메라를 열 수 없습니다.");}});
+                    RoutineUi.button(card,file.exists()?"사진 다시 촬영":"사진 촬영 · 본폰에만 저장").setOnClickListener(v->{try{pendingPhoto=name;startActivityForResult(PhotoCaptureActivity.intent(this,name),BLOCK_CAMERA);}catch(Exception e){pendingPhoto=null;agendaStatus.setText("카메라를 열 수 없습니다.");}});
                 }
             }
             if(x.optString("source").equals("class")){
@@ -126,11 +126,8 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingPhoto",pendingPhoto);}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);if(request!=BLOCK_CAMERA)return;String name=pendingPhoto;pendingPhoto=null;
-        if(result!=RESULT_OK||name==null||!name.matches("block-photo-[a-zA-Z0-9]+-[0-9]+[.]jpg")||data==null||data.getExtras()==null)return;
-        Object image=data.getExtras().get("data");if(!(image instanceof android.graphics.Bitmap))return;
-        try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(getFilesDir(),name))){
-            ((android.graphics.Bitmap)image).compress(android.graphics.Bitmap.CompressFormat.JPEG,85,out);renderAgenda();agendaStatus.setText("사진 첨부 완료 · 본폰에만 저장");
-        }catch(Exception e){agendaStatus.setText("사진 저장 실패");}
+        if(result!=RESULT_OK||name==null)return;
+        renderAgenda();agendaStatus.setText("사진 첨부 완료 · 본폰에만 저장");
     }
     private void classException(JSONObject x,LocalDate day){
         String base=prefs.getString("address",""),key=prefs.getString("token","");
