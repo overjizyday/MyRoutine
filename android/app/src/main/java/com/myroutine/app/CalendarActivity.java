@@ -20,7 +20,7 @@ public class CalendarActivity extends Activity {
     private JSONArray branches=new JSONArray(),days=new JSONArray();
     private Spinner selector;
     private TextView heading,status,detailsTitle,branchInfo;
-    private Button mode,merge,discard,openDay;
+    private Button mode,merge,discard,openDay,resetMain;
     private LinearLayout grid,details;
     private final DateTimeFormatter clock=DateTimeFormatter.ofPattern("HH:mm");
     private final String[] weekdays={"월","화","수","목","금","토","일"};
@@ -41,6 +41,7 @@ public class CalendarActivity extends Activity {
         LinearLayout actions=new LinearLayout(this);root.addView(actions);
         merge=new Button(this);merge.setText("Main에 병합");RoutineUi.styleButton(merge,"저장");RoutineUi.rowButton(actions,merge);merge.setOnClickListener(v->merge());
         discard=new Button(this);discard.setText("브랜치 삭제");RoutineUi.styleButton(discard,"삭제");RoutineUi.rowButton(actions,discard);discard.setOnClickListener(v->discard());
+        resetMain=RoutineUi.button(root,"Main 일정 초기화");RoutineUi.styleButton(resetMain,"삭제");resetMain.setOnClickListener(v->resetMain());
         LinearLayout nav=new LinearLayout(this);root.addView(nav);
         Button prev=new Button(this);prev.setText("‹");RoutineUi.styleButton(prev,"");RoutineUi.rowButton(nav,prev);prev.setOnClickListener(v->move(-1));
         mode=new Button(this);mode.setText(weekly?"주간":"월간");RoutineUi.styleButton(mode,"");RoutineUi.rowButton(nav,mode);mode.setOnClickListener(v->{weekly=!weekly;mode.setText(weekly?"주간":"월간");loadRange();});
@@ -85,6 +86,7 @@ public class CalendarActivity extends Activity {
         merge.setVisibility(pending?View.VISIBLE:View.GONE);merge.setEnabled(!busy);
         discard.setVisibility(x!=null?View.VISIBLE:View.GONE);discard.setEnabled(!busy);
         openDay.setVisibility(branch.equals("main")?View.VISIBLE:View.GONE);selector.setEnabled(!busy);
+        resetMain.setVisibility(branch.equals("main")?View.VISIBLE:View.GONE);resetMain.setEnabled(!busy);
         branchInfo.setText(x==null?"Main · 실제 적용되는 일정":(pending?"검토용 · 아직 알림 및 집중 모드에 반영되지 않음":"병합된 원본 스냅샷")+"\n일정 "+x.optInt("blocks")+"개 · 계획 "+x.optInt("plans")+"일 · 수업 "+x.optInt("classes")+"개 · 미지원 "+x.optInt("skipped"));
     }
     private LocalDate start(){LocalDate d=weekly?selected:selected.withDayOfMonth(1);return d.minusDays(d.getDayOfWeek().getValue()-1);}
@@ -141,11 +143,22 @@ public class CalendarActivity extends Activity {
     }
     private void merge(){if(busy||meta()==null)return;String id=branch;new AlertDialog.Builder(this).setTitle("Main 캘린더에 병합").setMessage("가져온 브랜치의 모든 새 일정을 추가합니다. 같은 ID 및 날짜의 기존 Main 계획은 유지됩니다. 병합 후에는 알림 및 일정 옵션이 적용될 수 있습니다.").setNegativeButton("취소",null).setPositiveButton("병합",(d,w)->mutate("merge",id)).show();}
     private void discard(){if(busy||meta()==null)return;String id=branch;new AlertDialog.Builder(this).setTitle("브랜치 삭제").setMessage("검토용 스냅샷만 삭제됩니다. Main 일정은 변경하지 않습니다.").setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->mutate("discard",id)).show();}
+    private void resetMain(){
+        if(busy||!branch.equals("main"))return;
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Main 초기화");
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Main 일정 전체 초기화")
+            .setMessage("일반·반복·종일 일정, D-Day, 하루 계획 및 대학 시간표(휴강 포함)를 모두 비웁니다. 기존 예약 알림은 중지됩니다. 초기화 전 일정은 백업 브랜치에 보관합니다. 가져온 브랜치, 테마, 앱 설정, 완료 기록 및 사진은 유지됩니다.\n\n계속하려면 Main 초기화 를 입력하세요.")
+            .setView(input).setNegativeButton("취소",null).setPositiveButton("초기화",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!"Main 초기화".equals(input.getText().toString().trim())){input.setError("확인 문구를 정확하게 입력하세요");return;}
+            dialog.dismiss();mutate("reset","main");
+        }));dialog.show();
+    }
     private void mutate(String path,String id){
         if(busy||!id.equals(branch))return;busy=true;updateControls();status.setText("처리 중");
-        worker.execute(()->{JSONObject result=null;String error="";try{result=call(path,new JSONObject().put("id",id));}catch(Exception e){error=e.getMessage();}
+        worker.execute(()->{JSONObject result=null;String error="";try{result=call(path,path.equals("reset")?new JSONObject().put("branch","main").put("confirm","Main 초기화"):new JSONObject().put("id",id));}catch(Exception e){error=e.getMessage();}
             JSONObject out=result;String err=error;runOnUiThread(()->{if(isDestroyed())return;busy=false;updateControls();if(out==null){status.setText("처리 결과 확인 필요: "+err);return;}
-                branch="main";if(path.equals("merge"))new AlertDialog.Builder(this).setTitle("병합 완료").setMessage("추가 일정 "+out.optInt("blocks")+"개 · 하루 계획 "+out.optInt("plans")+"일 · 수업 "+out.optInt("classes")+"개 · 중복 건너뜀 "+out.optInt("duplicates")+"건").setPositiveButton("확인",null).show();loadBranches();
+                branch="main";if(path.equals("reset"))new AlertDialog.Builder(this).setTitle("Main 초기화 완료").setMessage("삭제: 일반 일정 "+out.optInt("blocks")+"개 · 하루 계획 "+out.optInt("plans")+"일 · 수업 "+out.optInt("classes")+"개\n"+(out.isNull("backup_id")?"백업할 일정 없음":"초기화 백업 브랜치 생성 완료. 필요하면 다시 병합할 수 있습니다.")+"\n기존 예약 알림은 중지되고, 완료 기록 및 설정은 유지됩니다.").setPositiveButton("확인",null).show();if(path.equals("merge"))new AlertDialog.Builder(this).setTitle("병합 완료").setMessage("추가 일정 "+out.optInt("blocks")+"개 · 하루 계획 "+out.optInt("plans")+"일 · 수업 "+out.optInt("classes")+"개 · 중복 건너뜀 "+out.optInt("duplicates")+"건").setPositiveButton("확인",null).show();loadBranches();
             });});
     }
     @Override protected void onDestroy(){generation++;worker.shutdownNow();super.onDestroy();}

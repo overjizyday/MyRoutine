@@ -295,3 +295,45 @@ def calendar_range(store,bid,start,days):
         import_calendar(scratch,'json',branch['content'])
         return dict(branch=bid,state=branch['state'],name=branch['name'],days=read(scratch,conflicts),
                     conflicts=sum(map(len,conflicts.values())))
+
+
+def reset_main(store,branch,confirm):
+    """Reset only main, atomically preserving a recoverable calendar branch.
+    Review/photos and configuration remain in the live database.
+    Old reminder rows remain as disabled history, not as reactivated imports.
+    """
+    if branch!='main' or confirm!='Main 초기화':raise ValueError('Main 초기화 확인 문구를 입력하세요')
+    now=int(time.time())
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        # The RESERVED writer lock protects the read-only snapshot from concurrent writes.
+        data=snapshot(store)
+        counts={k:len(data[k]) for k in ('blocks','plans','classes')}
+        backup=None
+        if any(counts.values()):
+            if db.execute('SELECT COUNT(*) FROM calendar_branches').fetchone()[0]>=30:
+                raise ValueError('백업 브랜치 공간이 부족합니다. 브랜치 하나를 정리한 뒤 다시 시도하세요.')
+            content=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+            if len(content.encode())>5*1024*1024:
+                raise ValueError('백업이 5MB를 초과하여 초기화를 중단했습니다. 서버 DB를 별도로 백업하세요.')
+            dates=[datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in data['blocks']]
+            dates.extend(x['day'] for x in data['plans'])
+            dates.extend(x['first_date'] for x in data['classes'])
+            backup=uuid.uuid4().hex
+            name='Main 초기화 백업 · '+datetime.fromtimestamp(now,KST).strftime('%Y-%m-%d %H:%M:%S')
+            summary=dict(**counts,skipped=0,warnings=[],first_day=min(dates),format='json')
+            db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',
+                       (backup,name,now,content,json.dumps(summary,ensure_ascii=False)))
+        db.execute('DELETE FROM class_exceptions')
+        db.execute('DELETE FROM timetable')
+        db.execute('DELETE FROM time_blocks')
+        db.execute('DELETE FROM daily_plans')
+        db.execute("DELETE FROM routine_settings WHERE substr(key,1,15)='plan_exception:'")
+        legacy=db.execute('UPDATE schedules SET active=0 WHERE active=1').rowcount
+        # Old migrated deadline rows are retained; their reminders are already
+        # gated by the corresponding block, so restoring that block restores the linkage.
+        unmigrated=db.execute('UPDATE deadlines SET done=1 WHERE done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)').rowcount
+        deliveries=db.execute('DELETE FROM deliveries WHERE ack IS NULL').rowcount
+        reopened=db.execute("UPDATE calendar_branches SET state='pending',merged_at=NULL,merge_result=NULL WHERE state='merged'").rowcount
+    return dict(ok=True,backup_id=backup,**counts,legacy_reminders=legacy,legacy_deadlines=unmigrated,
+                pending_deliveries=deliveries,reopened_branches=reopened)

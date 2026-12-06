@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.14: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.15: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.10.14'
+VERSION = '0.10.15'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -789,6 +789,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/calendar/range': return self.respond(200,calendar_io.calendar_range(s,data.get('branch','main'),data.get('start'),data.get('days')))
                 if path=='/api/calendar/merge': return self.respond(200,calendar_io.merge_branch(s,data.get('id')))
                 if path=='/api/calendar/discard': return self.respond(200,calendar_io.discard_branch(s,data.get('id')))
+                if path=='/api/calendar/reset': return self.respond(200,calendar_io.reset_main(s,data.get('branch'),data.get('confirm')))
                 if path=='/api/app-settings':
                     return self.respond(200,{'settings':s.save_app_settings(data.get('values',{}),data.get('seed',{}))})
                 if path=='/api/themes':

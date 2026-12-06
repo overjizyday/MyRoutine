@@ -197,3 +197,47 @@ class PlanUpgradeTests(unittest.TestCase):
         import re
         gradle=(Path(__file__).resolve().parents[1]/'android/app/build.gradle').read_text()
         self.assertEqual(re.search(r"versionName\s+'([^']+)'",gradle).group(1),VERSION)
+
+    def test_reset_main_backup_and_remerge(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2025,1,2,10,tzinfo=KST).timestamp())
+        bid=self.s.save_block('공부','반복',at,3600,'weekly',lock=True)
+        self.s.save_plan('2025-01-02',[dict(title='계획',start=0,end=60)],False,'예외 사유')
+        cid=self.s.save_class('수업','공부','2025-01-01','2025-02-01',8,600,660)
+        self.s.skip_class(cid,'2025-01-02',True)
+        self.s.add('기존 예약','',at,3600)
+        self.s.save_themes([dict(name='공부',children=['전공'])])
+        self.s.complete_occurrence('2025-01-02',self.s.completion_key(dict(source='block',id=bid,start=at),at))
+        imported=c.stage_calendar(self.s,'json',c.export_calendar(self.s,'json')['content'],'원본')
+        c.merge_branch(self.s,imported['id'])
+        with self.assertRaises(ValueError): c.reset_main(self.s,'main','')
+        with self.assertRaises(ValueError): c.reset_main(self.s,imported['id'],'Main 초기화')
+        self.assertEqual(len(self.s.blocks()['blocks']),1)
+        result=c.reset_main(self.s,'main','Main 초기화')
+        self.assertEqual((result['blocks'],result['plans'],result['classes']),(1,1,1))
+        self.assertEqual(self.s.agenda('2025-01-02')['items'],[])
+        self.assertEqual(self.s.plan('2025-01-02')['exception'],'')
+        self.assertEqual(self.s.review('2025-01-02')['items'][0]['title'],'반복')
+        self.assertEqual(self.s.themes()[0]['children'],['전공'])
+        self.assertEqual(self.s.pending(at),[])
+        self.s=Store(self.s.path)
+        self.assertEqual(self.s.agenda('2025-01-02')['items'],[])
+        self.assertEqual(len(c.branches(self.s)['branches']),2)
+        self.assertEqual(c.branch_row(self.s,imported['id'])['state'],'pending')
+        self.assertEqual(c.merge_branch(self.s,result['backup_id'])['blocks'],1)
+        self.assertEqual(self.s.plan('2025-01-02')['exception'],'예외 사유')
+        self.assertIn((cid,'2025-01-02'),self.s.class_exceptions())
+        self.assertEqual(c.reset_main(self.s,'main','Main 초기화')['blocks'],1)
+        self.assertEqual(c.reset_main(self.s,'main','Main 초기화')['backup_id'],None)
+    def test_reset_main_refuses_without_backup_space(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2027,1,2,tzinfo=KST).timestamp())
+        self.s.save_block('기타','유지',at,86400,'once',all_day=True)
+        with self.s.db() as db:
+            db.executemany('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',[(str(i),'test',0,'{}','{}') for i in range(30)])
+        with self.assertRaises(ValueError): c.reset_main(self.s,'main','Main 초기화')
+        self.assertEqual(self.s.agenda('2027-01-02')['items'][0]['title'],'유지')

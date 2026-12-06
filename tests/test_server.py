@@ -186,6 +186,12 @@ class HTTPTests(unittest.TestCase):
             with urllib.request.urlopen(req,timeout=5) as r: return r.status,json.loads(r.read())
         except urllib.error.HTTPError as e: return e.code,json.loads(e.read())
     def test_auth(self): self.assertEqual(self.call('/api/status',auth=False)[0],401);self.assertEqual(self.call('/api/health')[0],200)
+    def test_reset_main_http_requires_auth_and_confirmation(self):
+        payload={'branch':'main','confirm':'Main 초기화'}
+        self.assertEqual(self.call('/api/calendar/reset',payload,auth=False)[0],401)
+        self.assertEqual(self.call('/api/calendar/reset',{'branch':'main'})[0],400)
+        code,out=self.call('/api/calendar/reset',payload)
+        self.assertEqual(code,200);self.assertTrue(out['ok'])
     def test_http_flow(self):
         code,x=self.call('/api/schedules',{'title':'공부','body':'30분','due':int(time.time())});self.assertEqual(code,201);e=self.call('/api/pending')[1]['events'][0];self.assertEqual(e['title'],'공부');self.assertEqual(self.call('/api/ack',{'id':e['id']})[0],200);self.assertEqual(self.call('/api/pending')[1]['events'],[]);self.assertTrue(self.call('/api/status')[1]['deliveries'][0]['ack'])
     def test_bad_requests(self):
