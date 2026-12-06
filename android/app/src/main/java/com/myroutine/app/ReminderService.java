@@ -11,7 +11,7 @@ import java.util.Locale;
 
 public class ReminderService extends Service {
     static final String SERVICE="routine-service", ALERTS="routine-alerts";
-    private FocusMonitor focus;private volatile JSONObject currentSchedule;private volatile long currentChecked;private final Handler main=new Handler(Looper.getMainLooper());private final Runnable progressTick=new Runnable(){public void run(){if(!running)return;getSystemService(NotificationManager.class).notify(1,ongoing(config.getString("status","서버 연결 확인 중")));main.postDelayed(this,1000);}};
+    private FocusMonitor focus;private volatile JSONObject currentSchedule;private volatile long currentChecked;private volatile String currentIdentity="";private final Handler main=new Handler(Looper.getMainLooper());private final Runnable progressTick=new Runnable(){public void run(){if(!running)return;getSystemService(NotificationManager.class).notify(1,ongoing(config.getString("status","서버 연결 확인 중")));main.postDelayed(this,1000);}};
     private ScheduledExecutorService widgetWorker;
     private ScheduledExecutorService worker; private SharedPreferences config,seen; private volatile boolean running;
     static void channels(Context c){NotificationManager m=c.getSystemService(NotificationManager.class);m.createNotificationChannel(new NotificationChannel(SERVICE,"서버 연결 상태",NotificationManager.IMPORTANCE_LOW));NotificationChannel a=new NotificationChannel(ALERTS,"예약 알림",NotificationManager.IMPORTANCE_HIGH);a.enableVibration(true);m.createNotificationChannel(a);}
@@ -21,7 +21,7 @@ public class ReminderService extends Service {
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,ReminderService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder n=new Notification.Builder(this,SERVICE).setSmallIcon(R.drawable.ic_bell).setContentTitle("MyRoutine · 수신 중").setContentText(text).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open()).setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false);
         JSONObject snapshot=currentSchedule;long age=SystemClock.elapsedRealtime()-currentChecked;
-        if(snapshot!=null&&age>=0&&age<25000){
+        if(snapshot!=null&&age>=0&&age<25000&&currentIdentity.equals(DeadlineCache.identity(this))){
             long now=snapshot.optLong("server_time")+age/1000;JSONObject active=snapshot.optJSONObject("active"),next=snapshot.optJSONObject("next");
             if(active!=null&&active.optLong("start")<=now&&now<active.optLong("end")){
                 long start=active.optLong("start"),end=active.optLong("end");
@@ -74,7 +74,7 @@ public class ReminderService extends Service {
     private void poll(){if(!running)return;try{
         String base=config.getString("address",""), token=config.getString("token","");NotificationManager nm=getSystemService(NotificationManager.class);
 
-        try{JSONObject latest=Api.request(this,base,token,"/api/current",null);if(base.equals(config.getString("address",""))&&token.equals(config.getString("token",""))){currentChecked=SystemClock.elapsedRealtime();currentSchedule=latest;}}catch(Exception e){currentSchedule=null;}
+        try{JSONObject latest=Api.request(this,base,token,"/api/current",null);if(base.equals(config.getString("address",""))&&token.equals(config.getString("token",""))){currentChecked=SystemClock.elapsedRealtime();currentIdentity=DeadlineCache.identity(this);currentSchedule=latest;}}catch(Exception e){currentSchedule=null;}
         if((Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)||!nm.areNotificationsEnabled()||nm.getNotificationChannel(ALERTS).getImportance()==NotificationManager.IMPORTANCE_NONE){state("예약 알림 권한 차단됨");return;}
         JSONArray events=Api.request(this,base,token,"/api/pending",null).getJSONArray("events");
         for(int i=0;i<events.length()&&running;i++){JSONObject event=events.getJSONObject(i);String eid=event.getString("id");String key=base+"|"+eid;

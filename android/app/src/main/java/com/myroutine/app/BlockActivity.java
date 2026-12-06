@@ -21,7 +21,7 @@ public class BlockActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private SharedPreferences config;
     private EditText title,priority;
-    private ThemePicker themePicker; private Button endButton; private int length=60;
+    private ThemePicker themePicker; private Button endButton,periodEnd; private int length=60;
     private Spinner repeat; private Switch allDay,lock,photo,dday;private EditText days;
     private Button date,time,save,reset,refresh;
     private TextView status,current;
@@ -56,12 +56,13 @@ public class BlockActivity extends Activity {
         },start.getHour(),start.getMinute(),true).show());
         endButton=button(root,"종료 시각");endButton.setOnClickListener(v->{LocalTime end=start.plusMinutes(length).toLocalTime();new TimePickerDialog(this,(d,h,m)->{int diff=h*60+m-start.getHour()*60-start.getMinute();length=diff<=0?diff+1440:diff;showTime();},end.getHour(),end.getMinute(),true).show();});
         allDay=new Switch(this);allDay.setText("종일 / 기간 일정");root.addView(allDay);
-        days=field(root,"기간(일)",3,true);days.setText("1");
+        days=field(root,"기간(일)",3,true);days.setText("1");days.setVisibility(android.view.View.GONE);
+        periodEnd=button(root,"종료 날짜");periodEnd.setOnClickListener(v->{LocalDate end=start.toLocalDate().plusDays(Integer.parseInt(days.getText().toString())-1);new DatePickerDialog(this,(d,y,m,day)->{long count=java.time.temporal.ChronoUnit.DAYS.between(start.toLocalDate(),LocalDate.of(y,m+1,day))+1;if(count<1||count>366){status.setText("기간은 1~366일로 선택하세요.");return;}days.setText(String.valueOf(count));showTime();},end.getYear(),end.getMonthValue()-1,end.getDayOfMonth()).show();});
         lock=new Switch(this);lock.setText("일정 중 집중 모드");root.addView(lock);
         photo=new Switch(this);photo.setText("완료 후 사진 첨부 요청");root.addView(photo);
         dday=new Switch(this);dday.setText("D-Day 항상 표시하기");root.addView(dday);
         themePicker.onChange(()->{if(editing==null){JSONObject o=themePicker.options();lock.setChecked(o.optBoolean("lock",themePicker.selected().equals(getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE).getString("theme","공부"))||themePicker.selected().startsWith(getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE).getString("theme","공부")+" / ")));photo.setChecked(o.optBoolean("photo"));}});
-        allDay.setOnCheckedChangeListener((v,x)->{visibility();if(repeat!=null)repeat.setSelection(0);});
+        allDay.setOnCheckedChangeListener((v,x)->{visibility();if(repeat!=null)repeat.setSelection(0);if(start!=null)showTime();});
         Button advanced=button(root,"고급 설정");priority=field(root,"겹칠 때 우선순위 (0~9)",1,true);priority.setVisibility(android.view.View.GONE);advanced.setOnClickListener(v->priority.setVisibility(priority.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));
         repeat=new Spinner(this);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,LABELS);
@@ -79,8 +80,8 @@ public class BlockActivity extends Activity {
         e.setInputType(number?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT);
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});RoutineUi.field(e);RoutineUi.append(parent,e,4,6);return e;
     }
-    private void visibility(){boolean a=allDay.isChecked();int v=a?android.view.View.GONE:android.view.View.VISIBLE;time.setVisibility(v);endButton.setVisibility(v);lock.setVisibility(v);photo.setVisibility(v);days.setVisibility(a?android.view.View.VISIBLE:android.view.View.GONE);dday.setVisibility(a?android.view.View.VISIBLE:android.view.View.GONE);}
-    private void showTime(){date.setText("시작 날짜: "+start.toLocalDate());time.setText("시작 시각: "+start.toLocalTime());endButton.setText("종료 시각: "+start.plusMinutes(length).toLocalTime()+(start.plusMinutes(length).toLocalDate().isAfter(start.toLocalDate())?" (다음 날)":""));}
+    private void visibility(){boolean a=allDay.isChecked();int v=a?android.view.View.GONE:android.view.View.VISIBLE;time.setVisibility(v);endButton.setVisibility(v);lock.setVisibility(v);photo.setVisibility(v);days.setVisibility(android.view.View.GONE);periodEnd.setVisibility(a?android.view.View.VISIBLE:android.view.View.GONE);dday.setVisibility(a?android.view.View.VISIBLE:android.view.View.GONE);}
+    private void showTime(){periodEnd.setText("종료 날짜 (포함): "+start.toLocalDate().plusDays(Integer.parseInt(days.getText().toString())-1));date.setText("시작 날짜: "+start.toLocalDate());time.setText("시작 시각: "+start.toLocalTime());endButton.setText("종료 시각: "+start.plusMinutes(length).toLocalTime()+(start.plusMinutes(length).toLocalDate().isAfter(start.toLocalDate())?" (다음 날)":""));}
     private void reset(){
         editing=null;allDay.setChecked(false);dday.setChecked(false);days.setText("1");visibility();themePicker.recent(config.getString("lastTheme",""));title.setText("");length=60;priority.setText("0");repeat.setSelection(0);
         start=LocalDateTime.now(KST).withSecond(0).withNano(0);String day=getIntent().getStringExtra("day");if(day!=null){try{start=LocalDateTime.of(LocalDate.parse(day),LocalTime.of(9,0));}catch(Exception ignored){}}showTime();save.setText("일정 저장");

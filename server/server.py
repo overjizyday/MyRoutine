@@ -63,14 +63,15 @@ class Store:
             db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
             db.execute('CREATE TABLE IF NOT EXISTS migrated_deadlines(id TEXT PRIMARY KEY, block_id TEXT NOT NULL)')
             # One-way, idempotent migration; keep original rows, notes, offsets and completed history.
-            for old in db.execute('SELECT * FROM deadlines WHERE done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)').fetchall():
+            legacy=db.execute('SELECT * FROM deadlines WHERE done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)').fetchall()
+            for old in legacy:
                 bid=hashlib.sha256(('legacy-deadline:'+old['id']).encode()).hexdigest()[:32]
                 at=int(datetime.combine(datetime.fromtimestamp(old['due'],KST).date(),datetime.min.time(),KST).timestamp())
                 theme={'exam':'공부 / 시험','assignment':'공부 / 과제','semester':'행정','other':'기타'}.get(old['category'],'기타')
                 db.execute("INSERT OR IGNORE INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day,dday) VALUES(?,?,?,?,86400,'once',0,0,0,1,1)",(bid,theme,old['title'],at))
                 db.execute('INSERT INTO migrated_deadlines VALUES(?,?)',(old['id'],bid))
             # Make migrated subthemes selectable without disturbing custom themes.
-            if db.execute('SELECT 1 FROM migrated_deadlines LIMIT 1').fetchone():
+            if legacy:
                 themes=json.loads(db.execute("SELECT value FROM routine_settings WHERE key='themes'").fetchone()[0])
                 for t in themes:
                     if t['name']=='공부':
