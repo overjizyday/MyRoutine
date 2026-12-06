@@ -54,6 +54,28 @@ def to_ics(data):
         lines.append('END:VEVENT')
     for b in data['blocks']:
         start=b['start_at']; duration=b['duration']; mode=b['repeat'];whole=b['all_day']
+        if b.get('range_last'):
+            lo,hi=block_bounds(b)
+            if whole:
+                anchor=datetime.fromtimestamp(start,KST).date();end_year=datetime.fromtimestamp(hi-1,KST).year
+                if mode=='lunar_yearly':dates=lunar_occurrences(anchor,b['lunar_month'],b['lunar_day'],b['lunar_leap'],anchor.year-1,end_year)
+                elif mode=='yearly':
+                    dates=[]
+                    for year in range(anchor.year,end_year+1):
+                        try:dates.append(anchor.replace(year=year))
+                        except ValueError:pass
+                else:dates=[anchor]
+                for d in dates:
+                    at=midnight(d);left=max(lo,at);right=min(hi,at+duration)
+                    if left<right:event(b['id']+'-'+d.isoformat(),b['title'],b['theme'],left,right,True)
+            else:
+                step=604800 if mode=='weekly' else 86400
+                at=start if mode=='once' else start+max(0,(lo-start+step-1)//step)*step
+                while at<hi:
+                    if at>=lo and (mode!='weekdays' or datetime.fromtimestamp(at,KST).weekday()<5):event(b['id']+'-'+str(at),b['title'],b['theme'],at,min(hi,at+duration),False)
+                    if mode=='once':break
+                    at+=step
+            continue
         if mode=='lunar_yearly':
             anchor=datetime.fromtimestamp(start,KST).date()
             for d in lunar_occurrences(anchor,b['lunar_month'],b['lunar_day'],b['lunar_leap'],max(anchor.year,date.today().year-1),2050):
@@ -254,7 +276,7 @@ def stage_calendar(store,fmt,content,name):
         if db.execute('SELECT COUNT(*) FROM calendar_branches').fetchone()[0]>=30:raise ValueError('브랜치 최대 30개 · 기존 브랜치를 정리하세요')
         db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',(bid,name,int(time.time()),normalized,json.dumps(summary,ensure_ascii=False)))
         db.execute('INSERT INTO calendar_sets(branch_id,enabled,first_day,last_day,auto_finish) VALUES(?,0,?,?,1)',(bid,summary['first_day'],summary['last_day']))
-    return dict(id=bid,name=name,state='pending',**summary)
+    return dict(id=bid,name=name,state='pending',set_first=summary['first_day'],set_last=summary['last_day'],auto_finish=True,**summary)
 
 def branches(store):
     with store.db() as db:
@@ -390,9 +412,11 @@ def configure_set(store,bid,enabled,first_day='',last_day=''):
         row=db.execute('SELECT state FROM calendar_branches WHERE id=?',(bid,)).fetchone()
         if not row or row['state']!='pending':raise ValueError('병합되지 않은 브랜치만 일정 세트로 적용 가능')
         previous=db.execute('SELECT auto_finish FROM calendar_sets WHERE branch_id=?',(bid,)).fetchone()
-        auto=bool(previous and previous['auto_finish'])
+        auto=bool(previous['auto_finish']) if previous else not db.execute("SELECT name FROM calendar_branches WHERE id=?",(bid,)).fetchone()[0].startswith('Main 초기화 백업')
         if auto and (not first_day or not last_day):
-            first_day,last_day=calendar_bounds(json.loads(db.execute('SELECT content FROM calendar_branches WHERE id=?',(bid,)).fetchone()[0]))
+            inferred_first,inferred_last=calendar_bounds(json.loads(db.execute('SELECT content FROM calendar_branches WHERE id=?',(bid,)).fetchone()[0]))
+            first_day=first_day or inferred_first;last_day=last_day or inferred_last
+        if first_day and last_day and first_day>last_day:raise ValueError('적용 종료일 확인')
         if auto and (date.fromisoformat(last_day)-date.fromisoformat(first_day)).days>3660:raise ValueError('자동 종료 세트의 적용 기간은 최대 3661일')
         db.execute('INSERT OR REPLACE INTO calendar_sets(branch_id,enabled,first_day,last_day,auto_finish) VALUES(?,?,?,?,?)',(bid,int(enabled),first_day,last_day,int(auto)))
         db.execute("DELETE FROM deliveries WHERE ack IS NULL AND schedule_id LIKE ?",('set:'+bid+':%',))
@@ -441,12 +465,14 @@ def set_rows(store,day,base_rows=()):
             seen.add((source,original,start));signatures.add(signature)
             rows.append(dict(source=source,id=set_uid(bid,source,original),title=title,theme=theme,start=start,end=end,set_id=bid,set_name=meta['name'],**extra))
         for b in data['blocks']:
+            bound_first,bound_last=block_bounds(b)
+            if lo>=bound_last or hi<=bound_first:continue
             if b['all_day']:
                 if any(x<=d<x+timedelta(days=b['duration']//86400) for x in all_day_starts(b,d.year)):
                     add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=b['dday'])
             else:
                 for start in store.block_starts(b,lo-b['duration']+1,hi):
-                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'],lock=b['lock'],photo=b['photo'])
+                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=b['lock'],photo=b['photo'])
         exceptions={(x['id'],x['day']) for x in data['class_exceptions']}
         for c in data['classes']:
             if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
@@ -498,10 +524,13 @@ def replace_set(store,bid,fmt,content):
         db.execute('BEGIN IMMEDIATE')
         row=db.execute('SELECT b.state,b.name,s.enabled,s.first_day,s.last_day,s.auto_finish FROM calendar_branches b JOIN calendar_sets s ON b.id=s.branch_id WHERE b.id=?',(bid,)).fetchone()
         if not row or row['state']!='pending':raise ValueError('교체할 수 없는 브랜치')
-        # A replacement keeps the selected set identity and activation window.
+        # An active replacement keeps the selected set identity and activation window.
+        if row['enabled'] and row['auto_finish'] and (summary['first_day']<row['first_day'] or summary['last_day']>row['last_day']):raise ValueError('새 파일이 적용 기간 밖입니다. 세트 기간을 먼저 조정하세요.')
+        if not row['enabled'] and row['auto_finish']:
+            db.execute('UPDATE calendar_sets SET first_day=?,last_day=? WHERE branch_id=?',(summary['first_day'],summary['last_day'],bid))
         db.execute('UPDATE calendar_branches SET content=?,summary=? WHERE id=?',(normalized,json.dumps(summary,ensure_ascii=False),bid))
         db.execute("DELETE FROM deliveries WHERE ack IS NULL AND schedule_id LIKE ?",('set:'+bid+':%',))
-    return dict(id=bid,name=row['name'],enabled=bool(row['enabled']),set_first=row['first_day'],set_last=row['last_day'],**summary)
+    return dict(id=bid,name=row['name'],enabled=bool(row['enabled']),set_first=row['first_day'] if row['enabled'] or not row['auto_finish'] else summary['first_day'],set_last=row['last_day'] if row['enabled'] or not row['auto_finish'] else summary['last_day'],**summary)
 
 def finish_sets(store,now):
     today=datetime.fromtimestamp(now,KST).date().isoformat()
@@ -519,7 +548,6 @@ def finish_set(store,bid,today,now):
         if not row:return
         data=json.loads(row['content'])
         first=date.fromisoformat(row['first_day']);last=date.fromisoformat(row['last_day'])
-        lower=midnight(first);upper=midnight(last+timedelta(days=1))
         # Bound all recurrence to the activation window, preserving per-occurrence completion keys.
         # IDs stay stable via range columns instead of materializing thousands of rows.
         for b in data['blocks']:
@@ -539,7 +567,7 @@ def finish_set(store,bid,today,now):
             for x in data['class_exceptions']:
                 if x['id']==c['id'] and start<=x['day']<=end:db.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(x['id'],x['day']))
         # Same-date main plans are merged item by item, keeping existing IDs and options.
-        # Overflow is retained as one-off blocks with the original review records untouched.
+        # Preserve original plan IDs and review records.
         for p in data['plans']:
             day=p['day']
             if not first.isoformat()<=day<=last.isoformat():continue

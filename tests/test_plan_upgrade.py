@@ -342,3 +342,19 @@ class PlanUpgradeTests(unittest.TestCase):
         other=Store(Path(self.tmp.name)/'restored')
         c.import_calendar(other,'json',c.export_calendar(self.s,'json')['content'])
         self.assertEqual(other.agenda('2025-01-06')['items'],[])
+
+    def test_auto_finish_merges_same_date_plans(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        day='2025-01-02'
+        at=int(datetime(2025,1,2,10,tzinfo=KST).timestamp())
+        self.s.save_plan(day,[dict(id='base',title='원래 계획',start=0,end=60)],False)
+        src=Store(Path(self.tmp.name)/'planmerge')
+        src.save_plan(day,[dict(id='added',title='새 계획',start=60,end=120)],False)
+        p=c.stage_calendar(self.s,'json',c.export_calendar(src,'json')['content'],'계획')
+        c.configure_set(self.s,p['id'],True)
+        self.assertEqual(len(self.s.agenda(day)['items']),2)
+        c.finish_sets(self.s,at+86400)
+        self.assertEqual(c.branches(self.s)['branches'],[])
+        self.assertEqual([i['id'] for i in self.s.plan(day)['items']],['base','added'])

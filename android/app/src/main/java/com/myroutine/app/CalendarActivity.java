@@ -19,12 +19,13 @@ public class CalendarActivity extends Activity {
     private boolean weekly,busy,updatingSpinner;
     private String branch="main";
     private int generation;
-    private static final int RESET_EXPORT=91;
+    private static final int RESET_EXPORT=91,REPLACE_SET=92;
+    private String replaceId="",replaceIdentity="";
     private String resetIdentity="";
     private JSONArray branches=new JSONArray(),days=new JSONArray();
     private Spinner selector;
     private TextView heading,status,detailsTitle,branchInfo;
-    private Button mode,merge,discard,openDay,resetMain,setConfig,makeSet;
+    private Button mode,merge,discard,openDay,resetMain,setConfig,makeSet,replaceSet;
     private LinearLayout grid,details;
     private final DateTimeFormatter clock=DateTimeFormatter.ofPattern("HH:mm");
     private final String[] weekdays={"월","화","수","목","금","토","일"};
@@ -33,7 +34,7 @@ public class CalendarActivity extends Activity {
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);
         try{String d=state==null?getIntent().getStringExtra("day"):state.getString("day");if(d!=null)selected=LocalDate.parse(d);}catch(Exception ignored){}
         String b=state==null?getIntent().getStringExtra("branch"):state.getString("branch");if(b!=null)branch=b;
-        weekly=state!=null&&state.getBoolean("weekly");if(state!=null)resetIdentity=state.getString("resetIdentity","");
+        weekly=state!=null&&state.getBoolean("weekly");if(state!=null){resetIdentity=state.getString("resetIdentity","");replaceId=state.getString("replaceId","");replaceIdentity=state.getString("replaceIdentity","");}
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         setContentView(scroll);scroll.addView(root);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());scroll.setPadding(a.left,a.top,a.right,a.bottom);return i;});scroll.requestApplyInsets();}
@@ -46,6 +47,7 @@ public class CalendarActivity extends Activity {
         merge=new Button(this);merge.setText("Main에 병합");RoutineUi.styleButton(merge,"저장");RoutineUi.rowButton(actions,merge);merge.setOnClickListener(v->merge());
         discard=new Button(this);discard.setText("브랜치 삭제");RoutineUi.styleButton(discard,"삭제");RoutineUi.rowButton(actions,discard);discard.setOnClickListener(v->discard());
         setConfig=RoutineUi.button(root,"일정 세트 설정 (활성 / 기간)");setConfig.setOnClickListener(v->configureSet());
+        replaceSet=RoutineUi.button(root,"JSON 통째로 교체");replaceSet.setOnClickListener(v->chooseReplacement());
         makeSet=RoutineUi.button(root,"Main 일정 묶기");makeSet.setOnClickListener(v->makeSet());
         resetMain=RoutineUi.button(root,"Main 일정 초기화");RoutineUi.styleButton(resetMain,"삭제");resetMain.setOnClickListener(v->resetMain());
         LinearLayout nav=new LinearLayout(this);root.addView(nav);
@@ -71,7 +73,7 @@ public class CalendarActivity extends Activity {
             }});
         loadBranches();
     }
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("day",selected.toString());state.putString("branch",branch);state.putBoolean("weekly",weekly);state.putString("resetIdentity",resetIdentity);}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("day",selected.toString());state.putString("branch",branch);state.putBoolean("weekly",weekly);state.putString("resetIdentity",resetIdentity);state.putString("replaceId",replaceId);state.putString("replaceIdentity",replaceIdentity);}
     private JSONObject call(String path,JSONObject payload)throws Exception{return Api.request(this,config.getString("address",""),config.getString("token",""),"/api/calendar/"+path,payload);}
     private JSONObject meta(){for(int i=0;i<branches.length();i++){JSONObject x=branches.optJSONObject(i);if(x!=null&&branch.equals(x.optString("id")))return x;}return null;}
     private void loadBranches(){
@@ -89,7 +91,7 @@ public class CalendarActivity extends Activity {
     }
     private void updateControls(){
         JSONObject x=meta();boolean pending=x!=null&&"pending".equals(x.optString("state"));
-        merge.setVisibility(pending&&!x.optBoolean("enabled")?View.VISIBLE:View.GONE);setConfig.setVisibility(pending?View.VISIBLE:View.GONE);setConfig.setEnabled(!busy);makeSet.setVisibility(branch.equals("main")?View.VISIBLE:View.GONE);makeSet.setEnabled(!busy);merge.setEnabled(!busy);
+        merge.setVisibility(pending&&!x.optBoolean("enabled")?View.VISIBLE:View.GONE);setConfig.setVisibility(pending?View.VISIBLE:View.GONE);setConfig.setEnabled(!busy);replaceSet.setVisibility(pending?View.VISIBLE:View.GONE);replaceSet.setEnabled(!busy);makeSet.setVisibility(branch.equals("main")?View.VISIBLE:View.GONE);makeSet.setEnabled(!busy);merge.setEnabled(!busy);
         discard.setVisibility(x!=null?View.VISIBLE:View.GONE);discard.setEnabled(!busy);
         openDay.setVisibility(branch.equals("main")?View.VISIBLE:View.GONE);selector.setEnabled(!busy);
         resetMain.setVisibility(branch.equals("main")?View.VISIBLE:View.GONE);resetMain.setEnabled(!busy);
@@ -153,11 +155,32 @@ public class CalendarActivity extends Activity {
         CheckBox enabled=new CheckBox(this);enabled.setText("Main에 적용");enabled.setChecked(x.optBoolean("enabled"));form.addView(enabled);
         EditText first=new EditText(this),last=new EditText(this);first.setSingleLine();last.setSingleLine();first.setHint("YYYY-MM-DD (비우면 제한 없음)");last.setHint("YYYY-MM-DD (비우면 제한 없음)");first.setText(x.optString("set_first",""));last.setText(x.optString("set_last",""));
         RoutineUi.label(form,"적용 시작일",14);form.addView(first);RoutineUi.label(form,"적용 종료일 (포함)",14);form.addView(last);
-        new AlertDialog.Builder(this).setTitle(x.optString("name")).setMessage("활성화하면 선택 기간 동안 Main, 알림, 집중 모드에 반영됩니다. 기간은 선택 사항입니다.").setView(form).setNegativeButton("취소",null).setPositiveButton("저장",(d,k)->{
+        new AlertDialog.Builder(this).setTitle(x.optString("name")).setMessage("활성화하면 선택 기간 동안 Main, 알림, 집중 모드에 반영됩니다. 가져온 일정은 최초/최종 날짜가 기본이며 종료 후 Main에 자동 병합됩니다. 직접 만든 상시 세트는 유지됩니다.").setView(form).setNegativeButton("취소",null).setPositiveButton("저장",(d,k)->{
             try{String from=first.getText().toString().trim(),to=last.getText().toString().trim();if(!from.isEmpty())LocalDate.parse(from);if(!to.isEmpty())LocalDate.parse(to);if(!from.isEmpty()&&!to.isEmpty()&&from.compareTo(to)>0)throw new IllegalArgumentException("기간 확인");
                 setRequest("set",new JSONObject().put("id",x.optString("id")).put("enabled",enabled.isChecked()).put("first_day",from).put("last_day",to),false);
             }catch(Exception e){Toast.makeText(this,"날짜 형식을 확인하세요.",Toast.LENGTH_LONG).show();}
         }).show();
+    }
+    private void chooseReplacement(){
+        JSONObject x=meta();if(busy||x==null||!"pending".equals(x.optString("state")))return;
+        new AlertDialog.Builder(this).setTitle("세트 전체 교체").setMessage("이 세트의 모든 일정을 새 JSON 파일로 바꿉니다. 기존 Main과 완료/사진 기록은 유지됩니다. 활성 세트의 적용 기간은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("파일 선택",(d,k)->{
+            replaceId=x.optString("id");replaceIdentity=identity();startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),REPLACE_SET);
+        }).show();
+    }
+    private void replaceFromFile(Intent data){
+        String id=replaceId,who=replaceIdentity;replaceId="";replaceIdentity="";
+        if(data==null||data.getData()==null||!id.equals(branch)||!who.equals(identity())){status.setText("교체 취소 · 세트 또는 서버 확인");return;}
+        String base=config.getString("address",""),token=config.getString("token","");
+        android.net.Uri uri=data.getData();busy=true;updateControls();status.setText("새 JSON 검증 및 교체 중");
+        worker.execute(()->{JSONObject result=null;String error="";
+            try(java.io.InputStream in=getContentResolver().openInputStream(uri);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+                if(in==null)throw new java.io.IOException("파일 열기 실패");
+                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>5*1024*1024)throw new java.io.IOException("5MB 이하 파일만 지원");out.write(buf,0,n);}
+                if(isDestroyed()||isFinishing()||!who.equals(identity()))throw new java.io.IOException("교체 취소");
+                result=Api.request(this,base,token,"/api/calendar/set/replace",new JSONObject().put("id",id).put("format","json").put("content",out.toString("UTF-8")));
+            }catch(Exception e){error=e.getMessage();}
+            JSONObject response=result;String err=error;runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;updateControls();if(response==null){status.setText("교체 결과 확인 필요: "+err);return;}Toast.makeText(this,"세트 교체 완료",Toast.LENGTH_LONG).show();loadBranches();});
+        });
     }
     private void makeSet(){
         if(busy||!branch.equals("main"))return;busy=true;updateControls();
@@ -191,6 +214,7 @@ public class CalendarActivity extends Activity {
     private String identity(){return EvidenceUpload.sha((config.getString("address","")+"\n"+config.getString("token","")).getBytes(StandardCharsets.UTF_8));}
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
+        if(req==REPLACE_SET){if(result==RESULT_OK)replaceFromFile(data);else{replaceId="";replaceIdentity="";}return;}
         if(req!=RESET_EXPORT)return;
         if(result!=RESULT_OK||data==null||data.getData()==null){resetIdentity="";status.setText("백업 취소 · Main 유지");return;}
         if(!resetIdentity.equals(identity())||!branch.equals("main")){resetIdentity="";status.setText("서버 또는 브랜치가 변경되어 초기화를 취소했습니다.");return;}

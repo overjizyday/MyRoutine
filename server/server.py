@@ -738,6 +738,7 @@ class Store:
                         db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,sid,title,body,due))
             # Existing notification IDs remain stable; one start notice per occurrence.
             for b in db.execute('SELECT * FROM time_blocks').fetchall():
+                if b['range_last'] and datetime.fromtimestamp(now,KST).date().isoformat()>b['range_last']:continue
                 for due in self.block_starts(b,now-EXPIRY,now+1):
                     sid='block:'+b['id']
                     eid=hashlib.sha256(f"{sid}:{due}".encode()).hexdigest()
