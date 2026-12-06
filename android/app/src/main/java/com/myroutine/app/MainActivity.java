@@ -285,8 +285,8 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);return true;}
         launch();return true;
     }catch(Exception e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();return false;}}
-    private void launch(){if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){Toast.makeText(this,"알림 권한이 필요합니다",Toast.LENGTH_LONG).show();return;}startForegroundService(new Intent(this,ReminderService.class));}
+    private void launch(){if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){Toast.makeText(this,"알림 권한이 필요합니다",Toast.LENGTH_LONG).show();return;}prefs.edit().putBoolean("reception_requested",true).apply();startForegroundService(new Intent(this,ReminderService.class));}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==10&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)launch();}
-    @Override protected void onResume(){super.onResume();if(prefs.getBoolean("reception_requested",false)&&!prefs.getString("token","").isEmpty()&&!prefs.getString("address","").isEmpty()){try{startForegroundService(new Intent(this,ReminderService.class));}catch(RuntimeException ignored){}}handler.removeCallbacks(refresh);handler.post(refresh);loadAgenda();}
+    @Override protected void onResume(){super.onResume();ReceptionRestore.startIfRequested(this);handler.removeCallbacks(refresh);handler.post(refresh);loadAgenda();}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
 }

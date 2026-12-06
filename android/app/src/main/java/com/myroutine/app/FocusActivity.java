@@ -14,6 +14,7 @@ import java.util.*;
 public class FocusActivity extends Activity {
     private SharedPreferences prefs;
     private TextView state,apps,permissions;
+    private Switch autoFocus;private boolean rendering;
     private EditText theme;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){
@@ -32,27 +33,24 @@ public class FocusActivity extends Activity {
         }
         label(root,"집중 모드",24);
         button(root,"뒤로").setOnClickListener(v->finish());
-        label(root,"일정의 집중 옵션이 켜져 있으면 자동 적용됩니다. 기존 일정의 옵션이 비어 있는 경우에만 아래 테마를 사용합니다. 하루 계획은 저장된 집중 일정부터 적용됩니다. 집중 모드 활성화, 수신 서비스 및 두 권한이 필요합니다. 해제는 이 화면에서 할 수 있습니다. 하루 계획에서 취침 집중을 켠 경우에도 이 화면에서 종료할 수 있습니다.",16);
+        label(root,"자동 집중 스위치를 한 번 켜고 권한을 허용하면 매 일정마다 시작할 필요가 없습니다. 설정은 이 기기에 유지되며 서버 동기화로 변경되지 않습니다. 집중 옵션이 켜진 일정만 적용합니다. 기존 옵션이 비어 있으면 아래 테마를 사용합니다. 수동 해제는 언제든 가능합니다.",16);
         state=label(root,"",18);
         theme=new EditText(this);theme.setSingleLine(true);theme.setHint("기존 일정용 테마 (예: 공부)");
         theme.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
         theme.setText(prefs.getString("theme","공부"));RoutineUi.field(theme);RoutineUi.append(root,theme,4,6);
-        button(root,"설정 저장 및 집중 모드 활성화").setOnClickListener(v->{
-            String value=theme.getText().toString().trim();
-            if(value.isEmpty()){theme.setError("테마를 입력하세요");return;}
-            if(!FocusOverlay.usageGranted(this)||!Settings.canDrawOverlays(this)){
-                Toast.makeText(this,"먼저 아래 두 권한을 허용하세요.",Toast.LENGTH_LONG).show();return;
-            }
-            prefs.edit().putString("theme",value).putBoolean("enabled",true)
-                .putLong("revision",prefs.getLong("revision",0)+1).putLong("deadline",0)
-                .putLong("end_at",0).putString("status","수신 서비스의 확인 대기").apply();
-            startReception();render();
+        autoFocus=new Switch(this);autoFocus.setText("일정에 맞춰 자동 집중 시작");autoFocus.setChecked(prefs.getBoolean("enabled",false));RoutineUi.append(root,autoFocus,4,6);
+        autoFocus.setOnCheckedChangeListener((v,on)->{
+            if(rendering)return;
+            prefs.edit().putBoolean("enabled",on).putLong("revision",prefs.getLong("revision",0)+1).putLong("deadline",0).putLong("end_at",0).apply();
+            if(on){startReception();if(!FocusOverlay.usageGranted(this)||!Settings.canDrawOverlays(this))Toast.makeText(this,"아래 두 권한을 허용하면 자동 적용됩니다.",Toast.LENGTH_LONG).show();}
+            else{FocusDnd.release(this);getSystemService(NotificationManager.class).cancel(41);}
+            render();
         });
-        button(root,"집중 모드 즉시 끄기").setOnClickListener(v->{
-            prefs.edit().putBoolean("enabled",false).putLong("revision",prefs.getLong("revision",0)+1)
-                .putLong("deadline",0).putLong("end_at",0).putString("status","집중 모드 꺼짐").apply();
-            FocusDnd.release(this);getSystemService(NotificationManager.class).cancel(41);render();
+        button(root,"테마 설정 저장").setOnClickListener(v->{
+            String value=theme.getText().toString().trim();if(value.isEmpty()){theme.setError("테마를 입력하세요");return;}
+            prefs.edit().putString("theme",value).putLong("revision",prefs.getLong("revision",0)+1).apply();render();
         });
+        button(root,"자동 집중 즉시 끄기").setOnClickListener(v->{if(autoFocus.isChecked())autoFocus.setChecked(false);else FocusDnd.release(this);});
         button(root,"수신 서비스 다시 연결").setOnClickListener(v->startReception());
         Switch dnd=new Switch(this);dnd.setText("집중 일정 중 자동 방해금지");dnd.setChecked(prefs.getBoolean("dnd_enabled",true));RoutineUi.append(root,dnd,4,4);dnd.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("dnd_enabled",on).apply();if(!on)FocusDnd.release(this);else if(!FocusDnd.granted(this))openSettings(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));});
         button(root,"방해금지 권한 허용").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
@@ -71,6 +69,7 @@ public class FocusActivity extends Activity {
         if(config.getString("address","").isEmpty()||config.getString("token","").isEmpty()){
             Toast.makeText(this,"먼저 메인 메뉴에서 서버 연결 및 인증을 저장하세요.",Toast.LENGTH_LONG).show();return;
         }
+        config.edit().putBoolean("reception_requested",true).apply();
         try{startForegroundService(new Intent(this,ReminderService.class));}
         catch(RuntimeException e){Toast.makeText(this,"수신 서비스 시작 실패: "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();}
     }
@@ -103,6 +102,8 @@ public class FocusActivity extends Activity {
     private void render(){
         long now=SystemClock.elapsedRealtime(),lease=prefs.getLong("deadline",0),end=prefs.getLong("end_at",0);
         boolean enabled=prefs.getBoolean("enabled",false);
+        rendering=true;autoFocus.setChecked(enabled);rendering=false;
+        long heartbeat=prefs.getLong("monitor_heartbeat",0);boolean alive=heartbeat>0&&now>=heartbeat&&now-heartbeat<5000;
         String text=enabled?prefs.getString("status","수신 서비스 확인 대기"):"집중 모드 꺼짐";
         if(enabled&&lease>now&&end>now){long seconds=(end-now+999)/1000;
             text+="\n남은 시간 "+(seconds/60)+"분 "+(seconds%60)+"초";}
@@ -110,6 +111,7 @@ public class FocusActivity extends Activity {
         long checked=prefs.getLong("last_poll_elapsed",0);
         boolean fresh=checked>0&&now>=checked&&now-checked<30000;
         if(enabled&&!fresh)text+="\n최근 서버 확인 없음 · 수신 서비스 다시 연결";
+        text+="\n자동 감시 서비스: "+(alive?"실행 중":"중지 / 재연결 필요");
         text+="\n서버 집중 판정: "+prefs.getString("poll_detail","아직 확인하지 않음");
         if(fresh)text+="\n마지막 확인: "+((now-checked)/1000)+"초 전";
         state.setText(text);
@@ -117,6 +119,6 @@ public class FocusActivity extends Activity {
         boolean usage=FocusOverlay.usageGranted(this),overlay=Settings.canDrawOverlays(this);
         permissions.setText("방해금지 접근: "+(FocusDnd.granted(this)?"허용":"미허용 / Android 10 이상 필요")+"\n방해금지: "+prefs.getString("dnd_status","대기")+"\n사용 정보 접근: "+(usage?"허용":"미허용")+"\n다른 앱 위에 표시: "+(overlay?"허용":"미허용")+"\n앱 제한: "+(enabled&&usage&&overlay?"집중 시간 자동 적용":"꺼짐 / 권한 필요")+"\n현재 상태: "+prefs.getString("overlay_status","확인 대기")+"\n마지막 화면 해제 사유: "+prefs.getString("overlay_last_release","없음"));
     }
-    @Override protected void onResume(){super.onResume();handler.removeCallbacks(refresh);handler.post(refresh);}
+    @Override protected void onResume(){super.onResume();SharedPreferences config=getSharedPreferences("config",MODE_PRIVATE);if(config.getBoolean("reception_requested",false))ReceptionRestore.startIfRequested(this);handler.removeCallbacks(refresh);handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
 }

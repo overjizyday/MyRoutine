@@ -38,6 +38,7 @@ public class ReminderService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"STOP_FOCUS".equals(intent.getAction())){if(focus!=null){focus.disable();return START_STICKY;}SharedPreferences fp=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);fp.edit().putBoolean("enabled",false).putLong("revision",fp.getLong("revision",0)+1).putLong("deadline",0).putLong("end_at",0).putString("status","집중 모드 꺼짐").apply();FocusDnd.release(this);stopSelf();return START_NOT_STICKY;}
         if(intent!=null&&"STOP".equals(intent.getAction())){config.edit().putBoolean("reception_requested",false).apply();running=false;stopSelf();return START_NOT_STICKY;}
+        if(intent==null&&!config.getBoolean("reception_requested",false)){stopSelf();return START_NOT_STICKY;}
         startForeground(1,ongoing("서버 연결 확인 중"));config.edit().putBoolean("reception_requested",true).apply();if(worker==null){running=true;main.post(progressTick);worker=Executors.newSingleThreadScheduledExecutor();worker.scheduleWithFixedDelay(this::poll,0,10,TimeUnit.SECONDS);focus=new FocusMonitor(this);focus.start();widgetWorker=Executors.newSingleThreadScheduledExecutor();widgetWorker.scheduleWithFixedDelay(this::syncWidget,0,5,TimeUnit.MINUTES);}return START_STICKY;}
     private void state(String s){if(!running)return;config.edit().putString("status",s).apply();getSystemService(NotificationManager.class).notify(1,ongoing(s));}
     private void syncWidget(){

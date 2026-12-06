@@ -17,6 +17,7 @@ final class FocusMonitor {
     private final FocusDnd dnd;
     private boolean closed,busy;
     private long nextPoll, endAt, leaseAt, appliedRevision=-1;
+    private String connectionIdentity="";
     private String activeKey="";
     private final Runnable loop=this::tick;
 
@@ -44,7 +45,7 @@ final class FocusMonitor {
         catch(SecurityException ignored){}
     }
     private void clear(String message,boolean notify){
-        dnd.clear();overlay.reset(message);boolean wasActive=!activeKey.isEmpty(),wasNight=activeKey.startsWith("night:");activeKey="";endAt=0;leaseAt=0;publish(message,0);
+        dnd.clear();overlay.idle(message);boolean wasActive=!activeKey.isEmpty(),wasNight=activeKey.startsWith("night:");activeKey="";endAt=0;leaseAt=0;publish(message,0);
         if(wasActive&&notify&&!wasNight)announce("집중 모드 종료",message);
     }
     void disable(){
@@ -55,10 +56,13 @@ final class FocusMonitor {
     private void tick(){
         if(closed)return;
         long now=SystemClock.elapsedRealtime(),revision=settings.getLong("revision",0);
+        settings.edit().putLong("monitor_heartbeat",now).apply();
+        String identity=DeadlineCache.identity(context);
+        if(!identity.equals(connectionIdentity)){connectionIdentity=identity;clear("서버 변경 · 확인 중",false);nextPoll=0;}
         if(revision!=appliedRevision){appliedRevision=revision;clear("설정 변경 · 확인 중",false);nextPoll=0;}
         if(!settings.getBoolean("enabled",false)){
             if(!activeKey.isEmpty()||settings.getLong("deadline",0)!=0)clear("집중 모드 꺼짐",false);
-            else publish("집중 모드 꺼짐",0);
+            else publish("자동 집중 모드 꺼짐",0);
         }else{
             if(!activeKey.isEmpty()&&now>=Math.min(endAt,leaseAt)){
                 clear(now>=endAt?"시간 블록 종료":"연결 확인 만료 · 집중 모드 해제",true);
@@ -103,7 +107,7 @@ final class FocusMonitor {
                 if(isNight)block=night;else if(isPlanned)block=planned;
                 String version=response.optString("version","이전 서버 API");
                 settings.edit().putString("poll_detail",version+" · "+(block==null?"현재 집중 일정 없음":block.optString("title")+" · 집중 대상")+" · 일반 일정 "+(candidates==null?(response.optJSONObject("active")==null?0:1):candidates.length())+"개").apply();
-                if(block==null){clear("현재 집중 설정이 켜진 일정 없음",true);return;}
+                if(block==null){if(!activeKey.isEmpty())clear("현재 집중 설정이 켜진 일정 없음",true);else publish("자동 집중 대기 · 현재 대상 일정 없음",0);return;}
                 long serverTime=response.optLong("server_time",0),finish=block.optLong("occurrence_end",0);
                 long remaining=finish-serverTime;
                 if(serverTime<=0||remaining<=0||remaining>86400){clear("시간 정보 오류 · 집중 모드 해제",true);return;}
@@ -125,7 +129,7 @@ final class FocusMonitor {
         String t=block.optString("theme");return theme.equals(t)||t.startsWith(theme+" / ");
     }
     void close(){
-        closed=true;main.removeCallbacks(loop);worker.shutdownNow();settings.edit().remove("last_poll_elapsed").putString("poll_detail","수신 서비스 중지").apply();clear("수신 서비스 중지 · 집중 모드 해제",false);
+        closed=true;main.removeCallbacks(loop);worker.shutdownNow();settings.edit().remove("last_poll_elapsed").remove("monitor_heartbeat").putString("poll_detail","수신 서비스 중지").apply();clear("수신 서비스 중지 · 집중 모드 해제",false);overlay.reset("수신 서비스 중지");
         context.getSystemService(NotificationManager.class).cancel(41);
     }
 }

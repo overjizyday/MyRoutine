@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.18: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.19: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.10.18'
+VERSION = '0.10.19'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')

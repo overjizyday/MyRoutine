@@ -15,7 +15,7 @@ final class SettingsSync {
     private static Context app;
     private static SharedPreferences local,focus,wake,meta;
     private static boolean applying=false, running=false, again=false;
-    private static final String[] KEYS={"focus.enabled","focus.night_enabled","focus.plan_reminder","focus.theme","focus.allowed","wake.enabled","wake.hour","wake.minute","wake.days","wake.volume","wake.once_at","ui.last_theme","ui.deadline_selection"};
+    private static final String[] KEYS={"focus.night_enabled","focus.plan_reminder","focus.theme","focus.allowed","wake.enabled","wake.hour","wake.minute","wake.days","wake.volume","wake.once_at","ui.last_theme","ui.deadline_selection"};
     private static final Runnable task=()->begin();
     private static final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{
         if(applying||k==null)return;

@@ -48,6 +48,9 @@
             </intent-filter>
         </receiver>
         <service android:name=".WakeSoundService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <receiver android:name=".ReceptionRestore" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+        </receiver>
         <receiver android:name=".DndExpiryReceiver" android:exported="false" />
         <activity android:name=".FocusActivity" android:exported="false" />
         <activity android:name=".ThemeActivity" android:exported="false" />

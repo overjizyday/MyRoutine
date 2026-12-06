@@ -86,10 +86,18 @@ final class FocusOverlay {
         // Unknown foreground, query gaps, lock, calls and permission loss remain fail-open.
         return !foreground.isEmpty();
     }
+    void idle(String reason){hide(reason);}
     void tick(long end,long lease){
         long now=SystemClock.elapsedRealtime();
         try{
-            if(!prefs.getBoolean("enabled",false)||end==0){reset("집중 시간 아님");return;}
+            if(!prefs.getBoolean("enabled",false)){reset("자동 집중 꺼짐");return;}
+            if(end==0){
+                hide("자동 집중 대기");
+                PowerManager p=context.getSystemService(PowerManager.class);KeyguardManager k=context.getSystemService(KeyguardManager.class);
+                if(!usageGranted(context)||!Settings.canDrawOverlays(context)||p==null||!p.isInteractive()||k==null||k.isKeyguardLocked()){reset("대기 · 화면 잠금/권한");return;}
+                // Track only current foreground in memory before the schedule starts; never save or upload usage history.
+                if(lastQueryElapsed==0||now-lastQueryElapsed>=5000)updateForeground();return;
+            }
             if(now>=end){reset("집중 시간 종료");return;}
             if(now>=lease){reset("서버 확인 만료");return;}
             if(!Settings.canDrawOverlays(context)||!usageGranted(context)){reset("필수 권한 미허용");return;}
