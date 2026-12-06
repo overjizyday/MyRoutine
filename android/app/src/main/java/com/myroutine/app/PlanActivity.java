@@ -22,7 +22,7 @@ public class PlanActivity extends Activity {
     private LinearLayout quick; private EditText exception;
     private final java.util.ArrayList<Row> entries=new java.util.ArrayList<>();
     private class Row {
-        LinearLayout root;EditText title,start,end;Spinner kind,theme,habit;CheckBox lock,photo,done;String id;
+        LinearLayout root;EditText title,start,end;Spinner kind,habit;ThemePicker theme;CheckBox lock,photo,done;String id;
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
@@ -72,16 +72,13 @@ public class PlanActivity extends Activity {
         r.kind=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"일반 계획","미배정 (기존 자유 시간)","종일 일정"});a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);r.kind.setAdapter(a);r.root.addView(r.kind);r.kind.setSelection(item!=null&&"all_day".equals(item.optString("kind"))?2:item!=null&&"free".equals(item.optString("kind"))?1:0);
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean initial=true;public void onItemSelected(AdapterView<?> p,android.view.View v,int pos,long id){if(!initial)dirty=true;initial=false;}public void onNothingSelected(AdapterView<?> p){}});
         r.id=item==null?java.util.UUID.randomUUID().toString().replace("-",""):item.optString("id",java.util.UUID.randomUUID().toString().replace("-",""));
-        java.util.ArrayList<String> names=new java.util.ArrayList<>();names.add("");
-        for(int i=0;i<themes.length();i++){JSONObject t=themes.optJSONObject(i);String n=t.optString("name");names.add(n);JSONArray cs=t.optJSONArray("children");if(cs!=null)for(int z=0;z<cs.length();z++)names.add(n+" / "+cs.optString(z));}
-        String selected=item==null?"":item.optString("theme");if(!names.contains(selected))names.add(selected);
-        label(r.root,"테마",14);r.theme=spinner(r.root,names);r.theme.setSelection(names.indexOf(selected));
+        r.theme=new ThemePicker(this,r.root);r.theme.setThemes(themes);r.theme.select(item==null?"":item.optString("theme"));
         java.util.ArrayList<String> hs=new java.util.ArrayList<>(),hl=new java.util.ArrayList<>();hs.add("");hl.add("반복 연결 없음");for(int i=0;i<habits.length();i++){hs.add(habits.optJSONObject(i).optString("id"));hl.add(habits.optJSONObject(i).optString("title"));}
         r.habit=spinner(r.root,hl);r.habit.setTag(hs);r.habit.setSelection(Math.max(0,hs.indexOf(item==null?"":item.optString("habit"))));
         r.lock=check(r.root,"일정 중 집중 모드",item!=null&&item.optBoolean("lock"));
         r.photo=check(r.root,"완료 후 사진 첨부 요청",item!=null&&item.optBoolean("photo"));
         r.done=check(r.root,"수행 완료 기록 (하루 시간표에서 처리)",item!=null&&item.optBoolean("completed"));r.done.setEnabled(false);
-        r.theme.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean first=true;public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int pos,long id){if(first){first=false;return;}JSONObject o=options(names.get(pos));r.lock.setChecked(o.optBoolean("lock"));r.photo.setChecked(o.optBoolean("photo"));dirty=true;}});
+        r.theme.onChange(()->{JSONObject o=r.theme.options();r.lock.setChecked(o.optBoolean("lock"));r.photo.setChecked(o.optBoolean("photo"));dirty=true;});
         Runnable visibility=()->{boolean timed=r.kind.getSelectedItemPosition()==0;int vis=timed?android.view.View.VISIBLE:android.view.View.GONE;r.start.setVisibility(vis);r.end.setVisibility(vis);r.lock.setVisibility(vis);r.photo.setVisibility(vis);r.habit.setVisibility(vis);r.done.setVisibility(vis);};
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean first=true;public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int pos,long id){visibility.run();if(!first)dirty=true;first=false;}});
         visibility.run();
@@ -94,7 +91,7 @@ public class PlanActivity extends Activity {
             String title=r.title.getText().toString().trim();int k=r.kind.getSelectedItemPosition();if(k==1)continue;int start=k==2?0:min(r.start.getText().toString()),end=k==2?0:min(r.end.getText().toString());
             if(title.isEmpty()||(k==0&&start>=end))throw new IllegalArgumentException("제목과 시작/종료 시각을 확인하세요.");
             java.util.List<?> ids=(java.util.List<?>)r.habit.getTag();
-            a.put(new JSONObject().put("id",r.id).put("title",title).put("start",start).put("end",end).put("kind",k==2?"all_day":"normal").put("theme",r.theme.getSelectedItem().toString()).put("habit",ids.get(r.habit.getSelectedItemPosition()).toString()).put("lock",r.lock.isChecked()).put("photo",r.photo.isChecked()).put("completed",r.done.isChecked()));
+            a.put(new JSONObject().put("id",r.id).put("title",title).put("start",start).put("end",end).put("kind",k==2?"all_day":"normal").put("theme",r.theme.selected()).put("habit",ids.get(r.habit.getSelectedItemPosition()).toString()).put("lock",r.lock.isChecked()).put("photo",r.photo.isChecked()).put("completed",r.done.isChecked()));
         }request(new JSONObject().put("day",day.toString()).put("items",a).put("confirmed",confirmed).put("exception",exception.getText().toString().trim()));}
         catch(Exception e){status.setText(e.getMessage());}
     }

@@ -16,7 +16,7 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
-    private TextView status,focusStatus,deadline,date,serverDetail,agendaStatus;
+    private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion;
     private LinearLayout agenda; private Button retryPhotos;
     private LocalDate selected=LocalDate.now(DeadlineDay.KST);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -38,6 +38,14 @@ public class MainActivity extends Activity {
         Button menu=new Button(this);menu.setText("☰ 메뉴");RoutineUi.styleButton(menu,"메뉴");RoutineUi.rowButton(bar,menu);menu.setOnClickListener(v->drawer());
         Button add=new Button(this);add.setText("+ 일정");RoutineUi.styleButton(add,"저장");RoutineUi.rowButton(bar,add);add.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("day",selected.toString())));
         RoutineUi.label(root,"MyRoutine",32);
+        ddayCard=RoutineUi.card(root);ddayCard.setBackground(RoutineUi.shape(this,0xff315b80,0,20));
+        ddayTitle=RoutineUi.label(ddayCard,"D-Day",20);ddayTitle.setTextColor(RoutineUi.WHITE);
+        ddayValue=RoutineUi.label(ddayCard,"",36);ddayValue.setTextColor(RoutineUi.WHITE);
+        ddayDetail=RoutineUi.label(ddayCard,"",14);ddayDetail.setTextColor(RoutineUi.WHITE);
+        ddayCard.setVisibility(View.GONE);
+        ddayCard.setOnClickListener(v->advanceBanner(1,true));
+        ddayCard.setOnTouchListener(new View.OnTouchListener(){float x;public boolean onTouch(View v,android.view.MotionEvent e){if(e.getAction()==android.view.MotionEvent.ACTION_DOWN){x=e.getX();return true;}if(e.getAction()==android.view.MotionEvent.ACTION_UP){float delta=e.getX()-x;if(Math.abs(delta)>RoutineUi.dp(MainActivity.this,35))advanceBanner(delta<0?1:-1,true);else v.performClick();return true;}return true;}});
+        requestedCompletion=getIntent().getStringExtra("complete_key");
         date=RoutineUi.label(root,"",21);
         LinearLayout days=new LinearLayout(this);root.addView(days);
         for(String name:new String[]{"‹","오늘","캘린더","›"}){Button b=new Button(this);b.setText(name);RoutineUi.styleButton(b,name);RoutineUi.rowButton(days,b);
@@ -46,17 +54,19 @@ public class MainActivity extends Activity {
         LinearLayout hero=RoutineUi.card(root);hero.setBackground(RoutineUi.shape(this,RoutineUi.ACCENT,0,20));
         TextView eyebrow=RoutineUi.label(hero,"현재 / 다음 일정",13);eyebrow.setTextColor(0xffd1ebe2);
         focusStatus=RoutineUi.label(hero,"일정을 불러오는 중",24);focusStatus.setTextColor(RoutineUi.WHITE);
+        currentProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);currentProgress.setMax(1000);hero.addView(currentProgress,new LinearLayout.LayoutParams(-1,RoutineUi.dp(this,12)));currentProgress.setVisibility(View.GONE);
+        currentDone=RoutineUi.button(hero,"일정 완료");currentDone.setVisibility(View.GONE);
         agendaStatus=RoutineUi.label(root,"",14);
         RoutineUi.label(root,"하루 시간표",22);
         agenda=new LinearLayout(this);agenda.setOrientation(LinearLayout.VERTICAL);root.addView(agenda);
         RoutineUi.button(root,"새로고침").setOnClickListener(v->loadAgenda());
         retryPhotos=RoutineUi.button(root,"기기에 남은 사진 재전송");retryPhotos.setOnClickListener(v->retryEvidence());refreshEvidenceButton();
-        LinearLayout next=RoutineUi.card(root);RoutineUi.label(next,"다가오는 D-day",14);
-        deadline=RoutineUi.label(next,"학사 일정을 조회하세요",21);next.setOnClickListener(v->go(DeadlineActivity.class));
+
         status=new TextView(this);serverDetail=new TextView(this);
         if(prefs.getString("token","").isEmpty())RoutineUi.button(root,"서버 연결 시작").setOnClickListener(v->connection());
         render();
     }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);requestedCompletion=intent.getStringExtra("complete_key");if(requestedCompletion!=null)choose(LocalDate.now(DeadlineDay.KST));}
     private void go(Class<?> cls){startActivity(new Intent(this,cls));}
     private void menu(LinearLayout root,String number,String title,String detail,Class<?> cls){
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);RoutineUi.card(root,row);
@@ -72,18 +82,19 @@ public class MainActivity extends Activity {
         serverDetail.setText(prefs.getString("address","").isEmpty()?"서버 미설정":"개인 서버 · Tailscale");
         renderCurrent();
         date.setText(selected.format(DateTimeFormatter.ofPattern("M월 d일 EEEE",Locale.KOREAN)));
-        long now=System.currentTimeMillis()/1000;JSONObject d=DeadlineCache.item(this,now);
-        deadline.setText(d==null?"학사 일정을 조회하세요":DeadlineDay.label(d.optLong("due"),now)+"  ·  "+d.optString("title")+(System.currentTimeMillis()-DeadlineCache.synced(this)>900000?"\n최근 동기화 정보":""));
+        if(!bannerIdentity.equals(DeadlineCache.identity(this))){banners=new JSONArray();ddayCard.setVisibility(View.GONE);}
+        if(banners.length()>1&&SystemClock.elapsedRealtime()>=nextBanner)advanceBanner(1,true);
+
     }
     private void choose(LocalDate d){selected=d;items=new JSONArray();renderAgenda();render();loadAgenda();}
     private void drawer(){
-        String[] labels={"오늘의 일정","대학 시간표","학사 일정 / D-day","하루 계획","반복 일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정"};
+        String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정"};
         Dialog drawer=new Dialog(this);ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);int pad=RoutineUi.dp(this,16);panel.setPadding(pad,pad,pad,pad);panel.setBackgroundColor(RoutineUi.BG);
         RoutineUi.label(panel,"MyRoutine",27);RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);RoutineUi.label(panel,SettingsSync.status(),13);
         RoutineUi.button(panel,"닫기").setOnClickListener(v->drawer.dismiss());
         drawer.setContentView(scroll);
-        for(int i=0;i<labels.length;i++){final int w=i;RoutineUi.button(panel,labels[i]).setOnClickListener(v->{drawer.dismiss();
-            switch(w){case 0:choose(LocalDate.now(DeadlineDay.KST));break;case 1:go(TimetableActivity.class);break;case 2:go(DeadlineActivity.class);break;
+        for(int i=0;i<labels.length;i++){final int w=i>=2?i+1:i;RoutineUi.button(panel,labels[i]).setOnClickListener(v->{drawer.dismiss();
+            switch(w){case 0:choose(LocalDate.now(DeadlineDay.KST));break;case 1:go(TimetableActivity.class);break;
             case 3:go(PlanActivity.class);break;case 4:go(BlockActivity.class);break;case 5:go(ThemeActivity.class);break;case 6:go(FocusActivity.class);break;case 7:go(WakeActivity.class);break;case 8:go(ScheduleActivity.class);break;case 9:connection();break;
             case 10:prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().putString("status","수신 중지됨").apply();break;
             case 11:new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().remove("address").remove("token").putString("status","인증 해제").apply();requestId++;loading=false;items=new JSONArray();renderAgenda();render();agendaStatus.setText("메뉴에서 서버를 연결하세요.");}).show();break;
@@ -95,7 +106,40 @@ public class MainActivity extends Activity {
     private String clock(long t){return Instant.ofEpochSecond(t).atZone(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("HH:mm"));}
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
         for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("completed")||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
+        currentProgress.setVisibility(active!=null?View.VISIBLE:View.GONE);currentDone.setVisibility(active!=null&&active.has("completion_key")?View.VISIBLE:View.GONE);
+        if(active!=null){JSONObject target=active;String day=selected.toString();currentProgress.setProgress((int)Math.max(0,Math.min(1000,1000*(now-active.optLong("start"))/Math.max(1,active.optLong("end")-active.optLong("start")))));currentDone.setOnClickListener(v->confirmCompletion(target,day));}
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
+    private void confirmCompletion(JSONObject item,String day){
+        if(completing)return;
+        new AlertDialog.Builder(this).setTitle("일정 완료").setMessage(item.optString("title")+"을(를) 실제로 완료했나요?")
+            .setNegativeButton("취소",null).setPositiveButton("완료",(d,w)->complete(item,day)).show();
+    }
+    private void showRequestedCompletion(){
+        if(requestedCompletion==null)return;
+        String key=requestedCompletion;requestedCompletion=null;
+        for(int i=0;i<items.length();i++){JSONObject r=items.optJSONObject(i);if(r!=null&&key.equals(r.optString("completion_key"))&&!r.optBoolean("completed")){confirmCompletion(r,selected.toString());return;}}
+        Toast.makeText(this,"이미 완료되었거나 현재 일정이 아닙니다.",Toast.LENGTH_SHORT).show();
+    }
+    private void setBanners(JSONArray data,String identity){
+        if(data==null||!identity.equals(DeadlineCache.identity(this)))return;
+        String keep=banners.optJSONObject(bannerIndex)==null?"":banners.optJSONObject(bannerIndex).optString("id");
+        banners=data;bannerIdentity=identity;bannerIndex=0;
+        for(int i=0;i<data.length();i++)if(keep.equals(data.optJSONObject(i).optString("id")))bannerIndex=i;
+        renderBanner(false);
+    }
+    private void advanceBanner(int direction,boolean animate){
+        if(banners.length()==0)return;
+        bannerIndex=(bannerIndex+direction+banners.length())%banners.length();renderBanner(animate);
+    }
+    private void renderBanner(boolean animate){
+        JSONObject item=banners.optJSONObject(bannerIndex);
+        if(item==null){ddayCard.setVisibility(View.GONE);return;}
+        ddayCard.setVisibility(View.VISIBLE);ddayTitle.setText(item.optString("title"));ddayValue.setText(item.optString("dday"));
+        String start=item.optString("start_day"),end=item.optString("end_day");
+        ddayDetail.setText(item.optString("theme")+" · "+start+(start.equals(end)?"":" ~ "+end)+"   "+(bannerIndex+1)+"/"+banners.length());
+        if(animate){ddayCard.animate().cancel();ddayCard.setTranslationX(RoutineUi.dp(this,48));ddayCard.setAlpha(.45f);ddayCard.animate().translationX(0).alpha(1).setDuration(250).start();}
+        nextBanner=SystemClock.elapsedRealtime()+5000;
+    }
     private void renderAgenda(){
         agenda.removeAllViews();refreshEvidenceButton();
         LinearLayout upcoming=new LinearLayout(this),pending=new LinearLayout(this);
@@ -121,7 +165,7 @@ public class MainActivity extends Activity {
                 final LocalDate occurrenceDay=selected;
                 RoutineUi.button(card,x.optBoolean("skipped")?"수업 복원":"이날 휴강").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());
             }
-            if(x.optString("source").equals("deadline"))card.setOnClickListener(v->go(DeadlineActivity.class));
+            
             if(x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
             if(x.has("completion_key")&&x.optLong("start")<=System.currentTimeMillis()/1000){
                 String key=x.optString("completion_key"),day=selected.toString();
@@ -220,8 +264,8 @@ public class MainActivity extends Activity {
         if(base.isEmpty()||key.isEmpty()){agendaStatus.setText("메뉴에서 서버를 연결하세요.");return;}
         int id=++requestId;String day=selected.toString();loading=true;agendaStatus.setText("일정 동기화 중…");
         worker.execute(()->{JSONArray data=null;String error="";try{data=Api.request(this,base,key,"/api/agenda",new JSONObject().put("day",day)).getJSONArray("items");}catch(Exception e){error=e.getMessage();}
-            if(data!=null){try{long requested=SystemClock.elapsedRealtime();JSONArray deadlines=Api.request(this,base,key,"/api/deadlines",null).getJSONArray("deadlines");DeadlineCache.save(this,deadlines,base,key,requested);}catch(Exception ignored){}}
-            JSONArray out=data;String err=error;runOnUiThread(()->{if(isDestroyed()||id!=requestId)return;loading=false;if(out!=null){items=out;agendaStatus.setText("");renderAgenda();renderCurrent();}else agendaStatus.setText("동기화 실패: "+err);});});
+            JSONArray dd=null;String identity=DeadlineCache.identity(this);if(data!=null){try{long requested=SystemClock.elapsedRealtime();dd=Api.request(this,base,key,"/api/dday",null).getJSONArray("items");DeadlineCache.save(this,dd,base,key,requested);}catch(Exception ignored){}}
+            JSONArray out=data,days=dd;String err=error;runOnUiThread(()->{if(isDestroyed()||id!=requestId)return;loading=false;if(out!=null){items=out;agendaStatus.setText("");setBanners(days,identity);renderAgenda();renderCurrent();showRequestedCompletion();}else agendaStatus.setText("동기화 실패: "+err);});});
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
     private void connection(){
