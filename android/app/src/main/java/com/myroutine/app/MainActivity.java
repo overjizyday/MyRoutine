@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
                 RoutineUi.button(card,x.optBoolean("skipped")?"수업 복원":"이날 휴강").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());
             }
             if(x.optString("source").equals("deadline"))card.setOnClickListener(v->go(DeadlineActivity.class));
-            if(x.optString("source").equals("plan"))card.setOnClickListener(v->go(PlanActivity.class));
+            if(x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
         }
     }
     private void classException(JSONObject x,LocalDate day){
