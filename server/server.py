@@ -315,7 +315,7 @@ class Store:
         if not isinstance(key,str) or not isinstance(encoded,str) or len(encoded)>16*1024*1024 or not isinstance(sha,str): raise ValueError('사진 요청 확인')
         try: photo=base64.b64decode(encoded,validate=True)
         except (ValueError,binascii.Error): raise ValueError('사진 인코딩 확인')
-        if not 4<=len(photo)<=12*1024*1024 or not photo.startswith(b'\\xff\\xd8') or not photo.endswith(b'\\xff\\xd9'): raise ValueError('12MB 이하 JPEG 사진만 허용')
+        if not 4<=len(photo)<=12*1024*1024 or not photo.startswith(bytes.fromhex('ffd8')) or not photo.endswith(bytes.fromhex('ffd9')): raise ValueError('12MB 이하 JPEG 사진만 허용')
         digest=hashlib.sha256(photo).hexdigest()
         if not hmac.compare_digest(digest,sha): raise ValueError('사진 무결성 확인 실패')
         with self.db() as db:

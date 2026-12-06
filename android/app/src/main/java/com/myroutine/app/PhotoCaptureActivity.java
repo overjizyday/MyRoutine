@@ -50,7 +50,7 @@ public final class PhotoCaptureActivity extends ComponentActivity {
     }
     private static boolean valid(String name){
         return name!=null&&(name.matches("block-photo-[A-Za-z0-9]+-[0-9]+[.]jpg")||
-            name.matches("plan-photo-[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9]+[.]jpg"));
+            name.matches("plan-photo-[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9]+[.]jpg")||name.matches("evidence-[a-f0-9]{64}[.]jpg"));
     }
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
@@ -68,7 +68,7 @@ public final class PhotoCaptureActivity extends ComponentActivity {
             });root.requestApplyInsets();
         }
         RoutineUi.label(root,"일정 사진 촬영",24);
-        status=RoutineUi.label(root,"카메라 확인 중 · 사진은 본폰에만 저장",15);
+        status=RoutineUi.label(root,"카메라 확인 중 · 촬영 후 서버에 전송",15);
         preview=new PreviewView(this);
         preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
         preview.setScaleType(PreviewView.ScaleType.FIT_CENTER);
@@ -100,7 +100,7 @@ public final class PhotoCaptureActivity extends ComponentActivity {
                 p.setSurfaceProvider(preview.getSurfaceProvider());
                 ImageCapture c=new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build();
                 provider.bindToLifecycle(this,selector,p,c);
-                capture=c;shoot.setEnabled(true);status.setText("촬영 버튼을 누르면 사진을 첨부합니다.");
+                capture=c;shoot.setEnabled(true);status.setText("촬영 버튼을 누르면 사진을 서버에 첨부합니다.");
             }catch(Exception e){status.setText("카메라 연결 실패: "+e.getClass().getSimpleName());}
         },ContextCompat.getMainExecutor(this));
     }
@@ -118,6 +118,13 @@ public final class PhotoCaptureActivity extends ComponentActivity {
                         try{
                             if(isFinishing()||isDestroyed()||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
                             if(temporary.length()==0)throw new java.io.IOException("empty photo");
+                            if(temporary.length()>12L*1024*1024){
+                                Bitmap smaller=thumbnail(temporary);
+                                if(smaller==null)throw new java.io.IOException("image too large");
+                                try(java.io.FileOutputStream stream=new java.io.FileOutputStream(temporary)){
+                                    if(!smaller.compress(Bitmap.CompressFormat.JPEG,90,stream))throw new java.io.IOException("compression failed");
+                                }finally{smaller.recycle();}
+                            }
                             Files.move(temporary.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
                             finished=true;setResult(RESULT_OK);finish();
                         }catch(Exception e){retry("사진 저장 실패");}

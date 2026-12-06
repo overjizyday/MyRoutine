@@ -35,7 +35,7 @@ final class Api {
             c=(HttpURLConnection)net.openConnection(url);
         } else c=(HttpURLConnection)url.openConnection();
         try {
-            c.setConnectTimeout(5000); c.setReadTimeout(5000); c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(5000); c.setReadTimeout(path.equals("/api/completion/photo")?30000:5000); c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Authorization","Bearer "+token); c.setRequestProperty("Accept","application/json");
             if(data!=null){ c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type","application/json"); byte[] b=data.toString().getBytes(StandardCharsets.UTF_8); c.setFixedLengthStreamingMode(b.length); try(OutputStream out=c.getOutputStream()){out.write(b);} }
             int code=c.getResponseCode(); if(code<200||code>=300) throw new IOException("HTTP "+code);

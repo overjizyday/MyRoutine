@@ -19,14 +19,13 @@ public class PlanActivity extends Activity {
     private Button date,load,add,draft,confirm,today,tomorrow;
     private boolean busy,dirty;
     private JSONArray themes=new JSONArray(),macros=new JSONArray(),habits=new JSONArray();
-    private LinearLayout quick; private EditText exception; private String pendingPhoto;
-    private static final int CAPTURE=73;
+    private LinearLayout quick; private EditText exception;
     private final java.util.ArrayList<Row> entries=new java.util.ArrayList<>();
     private class Row {
-        LinearLayout root;EditText title,start,end;Spinner kind,theme,habit;CheckBox lock,photo,done;String id;Button camera;ImageView preview;
+        LinearLayout root;EditText title,start,end;Spinner kind,theme,habit;CheckBox lock,photo,done;String id;
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);if(state!=null)pendingPhoto=state.getString("pendingPhoto");config=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
+        super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);
         root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});scroll.requestApplyInsets();}
@@ -80,15 +79,10 @@ public class PlanActivity extends Activity {
         java.util.ArrayList<String> hs=new java.util.ArrayList<>(),hl=new java.util.ArrayList<>();hs.add("");hl.add("반복 연결 없음");for(int i=0;i<habits.length();i++){hs.add(habits.optJSONObject(i).optString("id"));hl.add(habits.optJSONObject(i).optString("title"));}
         r.habit=spinner(r.root,hl);r.habit.setTag(hs);r.habit.setSelection(Math.max(0,hs.indexOf(item==null?"":item.optString("habit"))));
         r.lock=check(r.root,"일정 중 집중 모드",item!=null&&item.optBoolean("lock"));
-        r.photo=check(r.root,"사진 첨부 권장",item!=null&&item.optBoolean("photo"));
-        r.done=check(r.root,"실제 수행 완료",item!=null&&item.optBoolean("completed"));
+        r.photo=check(r.root,"완료 후 사진 첨부 요청",item!=null&&item.optBoolean("photo"));
+        r.done=check(r.root,"수행 완료 기록 (하루 시간표에서 처리)",item!=null&&item.optBoolean("completed"));r.done.setEnabled(false);
         r.theme.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean first=true;public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int pos,long id){if(first){first=false;return;}JSONObject o=options(names.get(pos));r.lock.setChecked(o.optBoolean("lock"));r.photo.setChecked(o.optBoolean("photo"));dirty=true;}});
-        r.preview=new ImageView(this);r.preview.setAdjustViewBounds(true);r.preview.setMaxHeight(240);r.root.addView(r.preview);showPhoto(r);
-        r.camera=button(r.root,"사진 촬영 · 본폰에만 보관");r.camera.setOnClickListener(v->{if(busy)return;if(!day.equals(loadedDay)){status.setText("날짜를 먼저 불러오세요.");return;}try{pendingPhoto=photoFile(r).getName();startActivityForResult(PhotoCaptureActivity.intent(this,pendingPhoto),CAPTURE);}catch(Exception e){pendingPhoto=null;status.setText("카메라를 열 수 없습니다.");}});
-        button(r.root,"첨부 사진 삭제").setOnClickListener(v->{if(!busy){photoFile(r).delete();showPhoto(r);}});
-        r.photo.setOnCheckedChangeListener((v,x)->{dirty=true;r.camera.setVisibility(x?android.view.View.VISIBLE:android.view.View.GONE);});
-        r.camera.setVisibility(r.photo.isChecked()?android.view.View.VISIBLE:android.view.View.GONE);
-        Runnable visibility=()->{boolean timed=r.kind.getSelectedItemPosition()==0;int vis=timed?android.view.View.VISIBLE:android.view.View.GONE;r.start.setVisibility(vis);r.end.setVisibility(vis);r.lock.setVisibility(vis);r.photo.setVisibility(vis);r.habit.setVisibility(vis);r.done.setVisibility(vis);r.camera.setVisibility(timed&&r.photo.isChecked()?android.view.View.VISIBLE:android.view.View.GONE);};
+        Runnable visibility=()->{boolean timed=r.kind.getSelectedItemPosition()==0;int vis=timed?android.view.View.VISIBLE:android.view.View.GONE;r.start.setVisibility(vis);r.end.setVisibility(vis);r.lock.setVisibility(vis);r.photo.setVisibility(vis);r.habit.setVisibility(vis);r.done.setVisibility(vis);};
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean first=true;public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int pos,long id){visibility.run();if(!first)dirty=true;first=false;}});
         visibility.run();
         button(r.root,"이 항목 삭제").setOnClickListener(v->{if(!busy){entries.remove(r);rows.removeView(r.root);dirty=true;}});
@@ -104,7 +98,7 @@ public class PlanActivity extends Activity {
         }request(new JSONObject().put("day",day.toString()).put("items",a).put("confirmed",confirmed).put("exception",exception.getText().toString().trim()));}
         catch(Exception e){status.setText(e.getMessage());}
     }
-    private void setBusy(boolean v){busy=v;for(Button b:new Button[]{date,load,add,draft,confirm,today,tomorrow})b.setEnabled(!v);for(Row r:entries){r.title.setEnabled(!v);r.start.setEnabled(!v);r.end.setEnabled(!v);r.kind.setEnabled(!v);r.theme.setEnabled(!v);r.habit.setEnabled(!v);r.lock.setEnabled(!v);r.photo.setEnabled(!v);r.done.setEnabled(!v);r.camera.setEnabled(!v);}}
+    private void setBusy(boolean v){busy=v;for(Button b:new Button[]{date,load,add,draft,confirm,today,tomorrow})b.setEnabled(!v);for(Row r:entries){r.title.setEnabled(!v);r.start.setEnabled(!v);r.end.setEnabled(!v);r.kind.setEnabled(!v);r.theme.setEnabled(!v);r.habit.setEnabled(!v);r.lock.setEnabled(!v);r.photo.setEnabled(!v);r.done.setEnabled(false);}}
     private void request(JSONObject change){
         String base=config.getString("address",""),key=config.getString("token","");String selected=day.toString();
         if(base.isEmpty()||key.isEmpty()){status.setText("서버 설정을 먼저 저장하세요.");return;}
@@ -132,16 +126,6 @@ public class PlanActivity extends Activity {
     private Spinner spinner(LinearLayout root,java.util.ArrayList<String> values){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);root.addView(s);return s;}
     private CheckBox check(LinearLayout root,String text,boolean value){CheckBox c=new CheckBox(this);c.setText(text);c.setChecked(value);root.addView(c);c.setOnCheckedChangeListener((v,x)->dirty=true);return c;}
     private JSONObject options(String name){String[] parts=name.split(" / ",2);for(int i=0;i<themes.length();i++){JSONObject t=themes.optJSONObject(i);if(t.optString("name").equals(parts[0])){JSONObject o=t.optJSONObject("options");if(o!=null){JSONObject v=o.optJSONObject(parts[parts.length-1]);if(v!=null)return v;}}}return new JSONObject();}
-    private java.io.File photoFile(Row r){return new java.io.File(getFilesDir(),"plan-photo-"+day+"-"+r.id.replaceAll("[^a-zA-Z0-9]","")+".jpg");}
-    private void showPhoto(Row r){java.io.File f=photoFile(r);r.preview.setImageBitmap(PhotoCaptureActivity.thumbnail(f));}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingPhoto",pendingPhoto);}
-    @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(request!=CAPTURE)return;
-        String name=pendingPhoto;pendingPhoto=null;
-        if(result!=RESULT_OK||name==null)return;
-        for(Row r:entries)if(name.equals(photoFile(r).getName()))showPhoto(r);
-        status.setText("사진 첨부 완료 · 본폰에만 저장");
-    }
     private void renderQuick(){quick.removeAllViews();label(quick,"빠른 입력 (기본 시각)",18);button(quick,"기본 시각으로 초안 제안").setOnClickListener(v->suggest());for(int i=0;i<macros.length();i++){JSONObject m=macros.optJSONObject(i);button(quick,m.optString("title")+" · "+hm(m.optInt("start"))).setOnClickListener(v->{if(busy||!day.equals(loadedDay)||entries.size()>=40)return;try{JSONObject o=options(m.optString("theme"));addRow(new JSONObject().put("title",m.optString("title")).put("theme",m.optString("theme")).put("habit",m.optString("habit")).put("start",m.optInt("start")).put("end",m.optInt("start")+m.optInt("duration")).put("lock",o.optBoolean("lock")).put("photo",o.optBoolean("photo")));dirty=true;}catch(Exception e){status.setText(e.getMessage());}});}
         for(int i=0;i<habits.length();i++){JSONObject h=habits.optJSONObject(i);if(h.optBoolean("enabled"))label(quick,h.optString("title")+" · "+("required".equals(h.optString("state"))?"필수 추가":"recommended".equals(h.optString("state"))?"추가 권장":"정상")+" · "+h.optInt("age")+"일",14);}
         label(quick,"기본 매크로 시각·반복 주기 편집은 서버 웹 하루 계획에서 가능",14);

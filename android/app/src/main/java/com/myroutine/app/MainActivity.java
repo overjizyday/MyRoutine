@@ -23,14 +23,14 @@ public class MainActivity extends Activity {
     private int requestId=0; private long lastLoad=0; private boolean loading=false;
     private JSONArray items=new JSONArray();
     private static final int BLOCK_CAMERA=74;
-    private String pendingPhoto;
+    private String pendingPhoto,pendingKey; private boolean completing;
     private SharedPreferences prefs,focus;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private final Runnable refresh=new Runnable(){public void run(){render();if(System.currentTimeMillis()-lastLoad>30000&&!loading)loadAgenda();handler.postDelayed(this,1000);}};
+    private final Runnable refresh=new Runnable(){public void run(){render();if(System.currentTimeMillis()-lastLoad>30000&&!loading&&!completing)loadAgenda();handler.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle state){
         super.onCreate(state);prefs=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
         ReminderService.channels(this);
-        if(state!=null)pendingPhoto=state.getString("pendingPhoto");
+        if(state!=null){pendingPhoto=state.getString("pendingPhoto");pendingKey=state.getString("pendingKey");}
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);scroll.addView(root);setContentView(scroll);
         RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});scroll.requestApplyInsets();}
@@ -93,7 +93,7 @@ public class MainActivity extends Activity {
     }
     private String clock(long t){return Instant.ofEpochSecond(t).atZone(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("HH:mm"));}
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
-        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
+        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("completed")||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
     private void renderAgenda(){
         agenda.removeAllViews();if(items.length()==0){RoutineUi.label(agenda,"등록된 일정 없음",15);return;}
@@ -106,13 +106,7 @@ public class MainActivity extends Activity {
             if(!details.isEmpty())RoutineUi.label(card,details,14);
             if(x.optString("source").equals("block")){
                 card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
-                if(x.optBoolean("photo")&&!x.optBoolean("all_day")){
-                    String name="block-photo-"+x.optString("id").replaceAll("[^a-zA-Z0-9]","")+"-"+x.optLong("start")+".jpg";
-                    java.io.File file=new java.io.File(getFilesDir(),name);
-                    if(file.exists()){ImageView view=new ImageView(this);view.setAdjustViewBounds(true);view.setMaxHeight(RoutineUi.dp(this,160));view.setImageBitmap(PhotoCaptureActivity.thumbnail(file));card.addView(view);
-                        RoutineUi.button(card,"첨부 사진 삭제").setOnClickListener(v->{if(file.delete())renderAgenda();});}
-                    RoutineUi.button(card,file.exists()?"사진 다시 촬영":"사진 촬영 · 본폰에만 저장").setOnClickListener(v->{try{pendingPhoto=name;startActivityForResult(PhotoCaptureActivity.intent(this,name),BLOCK_CAMERA);}catch(Exception e){pendingPhoto=null;agendaStatus.setText("카메라를 열 수 없습니다.");}});
-                }
+
             }
             if(x.optString("source").equals("class")){
                 card.setOnClickListener(v->go(TimetableActivity.class));
@@ -121,13 +115,75 @@ public class MainActivity extends Activity {
             }
             if(x.optString("source").equals("deadline"))card.setOnClickListener(v->go(DeadlineActivity.class));
             if(x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
+            if(x.has("completion_key")&&x.optLong("start")<=System.currentTimeMillis()/1000){
+                String key=x.optString("completion_key"),day=selected.toString();
+                if(x.optBoolean("photo_pending")){
+                    RoutineUi.label(card,"수행 완료 · 사진 첨부 대기",14);
+                    String name=EvidenceUpload.filename(prefs,key);
+                    java.io.File file=new java.io.File(getFilesDir(),name);
+                    RoutineUi.button(card,file.isFile()?"사진 전송 재시도":"사진 촬영 및 서버 첨부").setOnClickListener(v->{
+                        if(file.isFile())uploadEvidence(key,name);else complete(x,day);
+                    });
+                    if(file.isFile())RoutineUi.button(card,"다시 촬영").setOnClickListener(v->openEvidence(key));
+                }else if(!x.optBoolean("completed")){
+                    if(x.optLong("end")<System.currentTimeMillis()/1000)RoutineUi.label(card,"지난 일정 · 미완료",14);
+                    RoutineUi.button(card,"완료").setOnClickListener(v->new AlertDialog.Builder(this)
+                        .setTitle("일정 완료").setMessage(x.optString("title")+"을(를) 실제로 완료했나요?"+(x.optBoolean("photo")?" 완료 후 사진 첨부를 요청합니다.":""))
+                        .setNegativeButton("취소",null).setPositiveButton("완료",(d,w)->complete(x,day)).show());
+                }
+            }
         }
     }
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingPhoto",pendingPhoto);}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingPhoto",pendingPhoto);state.putString("pendingKey",pendingKey);}
+    private void complete(JSONObject item,String day){
+        if(completing)return;
+        String key=item.optString("completion_key"),base=prefs.getString("address",""),token=prefs.getString("token","");
+        completing=true;agendaStatus.setText("완료 기록 저장 중");
+        worker.execute(()->{
+            JSONObject out=null;String error="";
+            try{out=Api.request(this,base,token,"/api/completion",new JSONObject().put("day",day).put("key",key));}catch(Exception e){error=e.getMessage();}
+            JSONObject result=out;String reason=error;
+            runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;completing=false;
+                if(result==null){agendaStatus.setText("완료 저장 실패: "+reason);return;}
+                if(!base.equals(prefs.getString("address",""))||!token.equals(prefs.getString("token","")))return;
+                loadAgenda();
+                if(result.optBoolean("photo_pending")){
+                    new AlertDialog.Builder(this).setTitle("사진 첨부").setMessage("수행 완료를 기록했어. 사진을 촬영하면 서버에 저장되고 하루 시간표에서 숨겨져. 지금 첨부하지 않아도 휴대폰을 사용할 수 있어.")
+                        .setNegativeButton("나중에",null).setPositiveButton("촬영",(d,w)->openEvidence(key)).show();
+                }
+            });
+        });
+    }
+    private void openEvidence(String key){
+        if(completing||pendingKey!=null)return;
+        try{pendingKey=key;pendingPhoto=EvidenceUpload.filename(prefs,key);
+            startActivityForResult(PhotoCaptureActivity.intent(this,pendingPhoto),BLOCK_CAMERA);
+        }catch(Exception e){pendingKey=null;pendingPhoto=null;agendaStatus.setText("카메라 열기 실패");}
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(request!=BLOCK_CAMERA)return;String name=pendingPhoto;pendingPhoto=null;
-        if(result!=RESULT_OK||name==null)return;
-        renderAgenda();agendaStatus.setText("사진 첨부 완료 · 본폰에만 저장");
+        super.onActivityResult(request,result,data);if(request!=BLOCK_CAMERA)return;
+        String name=pendingPhoto,key=pendingKey;pendingPhoto=null;pendingKey=null;
+        if(result==RESULT_OK&&name!=null&&key!=null)uploadEvidence(key,name);
+    }
+    private void uploadEvidence(String key,String name){
+        if(completing)return;
+        if(!name.equals(EvidenceUpload.filename(prefs,key))){agendaStatus.setText("서버 인증이 변경됨 · 사진은 기기에 보관");return;}
+        String base=prefs.getString("address",""),token=prefs.getString("token","");
+        completing=true;agendaStatus.setText("사진 서버 전송 중…");
+        worker.execute(()->{
+            String error="";boolean ok=false,deleted=false;
+            try{
+                java.io.File file=new java.io.File(getFilesDir(),name);
+                EvidenceUpload.upload(this,base,token,key,file);
+                ok=true;deleted=file.delete()||!file.exists();
+            }catch(Exception e){error=e.getMessage();}
+            boolean saved=ok,removed=deleted;String reason=error;
+            runOnUiThread(()->{if(isDestroyed()||isFinishing())return;completing=false;
+                if(saved){loadAgenda();Toast.makeText(this,removed?"서버에 사진 저장 · 기기 파일 삭제 완료":"서버에 사진 저장 · 기기 파일 삭제 실패",Toast.LENGTH_LONG).show();}
+                else{agendaStatus.setText("전송 실패 · 사진은 기기에 보관: "+reason);renderAgenda();}
+            });
+        });
     }
     private void classException(JSONObject x,LocalDate day){
         String base=prefs.getString("address",""),key=prefs.getString("token","");
