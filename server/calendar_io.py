@@ -41,13 +41,13 @@ def stamp(t,whole):
 def midnight(d):
     return int(datetime.combine(d,datetime.min.time(),KST).timestamp())
 def to_ics(data):
-    lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//MyRoutine//Calendar 1//KO','CALSCALE:GREGORIAN']
+    lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//MyRoutine//Calendar 1//KO','CALSCALE:GREGORIAN','BEGIN:VTIMEZONE','TZID:Asia/Seoul','BEGIN:STANDARD','DTSTART:19700101T000000','TZOFFSETFROM:+0900','TZOFFSETTO:+0900','TZNAME:KST','END:STANDARD','END:VTIMEZONE']
     now=int(time.time())
     def event(uid,title,theme,start,end,whole,rule=None,extra=None):
         if len(lines)>120000:raise ValueError('ICS 일정 수가 너무 많습니다. JSON을 이용하세요.')
-        typ=';VALUE=DATE' if whole else ''
+        typ=';VALUE=DATE' if whole else ';TZID=Asia/Seoul' if rule else ''
         lines.extend(['BEGIN:VEVENT','UID:'+escape(uid)+'@myroutine','DTSTAMP:'+stamp(now,False),
-                      'DTSTART'+typ+':'+stamp(start,whole),'DTEND'+typ+':'+stamp(end,whole),
+                      'DTSTART'+typ+':'+(datetime.fromtimestamp(start,KST).strftime('%Y%m%dT%H%M%S') if rule and not whole else stamp(start,whole)),'DTEND'+typ+':'+(datetime.fromtimestamp(end,KST).strftime('%Y%m%dT%H%M%S') if rule and not whole else stamp(end,whole)),
                       'SUMMARY:'+escape(title),'CATEGORIES:'+escape(theme)])
         if rule:lines.append('RRULE:'+rule)
         if extra:lines.extend(extra)
@@ -156,6 +156,8 @@ def import_calendar(store,fmt,content):
             except (ValueError,TypeError) as e:
                 if fmt=='json':raise ValueError('JSON 일정 오류: '+str(e))
                 skipped.append(str(e));continue
+            if fmt=='json' and x.get('lock') is None and 'lock' in x:
+                with temp.db() as db:db.execute('UPDATE time_blocks SET lock=NULL WHERE id=?',(new,))
             block_ids[old]=new
         for x in data.get('classes',[]):
             old=ident(x)
