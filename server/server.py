@@ -1,10 +1,16 @@
-"""MyRoutine v0.10.10: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.11: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+try:
+    from .lunar import lunar_date, lunar_occurrences
+    from . import calendar_io
+except ImportError:
+    from lunar import lunar_date, lunar_occurrences
+    import calendar_io
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
@@ -58,7 +64,7 @@ class Store:
                 if name not in columns:
                     db.execute("ALTER TABLE timetable ADD COLUMN "+name+" TEXT NOT NULL DEFAULT ''")
             block_columns={r['name'] for r in db.execute('PRAGMA table_info(time_blocks)')}
-            for name,decl in [('lock','INTEGER'),('photo','INTEGER NOT NULL DEFAULT 0'),('all_day','INTEGER NOT NULL DEFAULT 0'),('dday','INTEGER NOT NULL DEFAULT 0')]:
+            for name,decl in [('lock','INTEGER'),('photo','INTEGER NOT NULL DEFAULT 0'),('all_day','INTEGER NOT NULL DEFAULT 0'),('dday','INTEGER NOT NULL DEFAULT 0'),('dday_days','INTEGER NOT NULL DEFAULT 30'),('lunar_month','INTEGER NOT NULL DEFAULT 0'),('lunar_day','INTEGER NOT NULL DEFAULT 0'),('lunar_leap','INTEGER NOT NULL DEFAULT 0')]:
                 if name not in block_columns: db.execute('ALTER TABLE time_blocks ADD COLUMN '+name+' '+decl)
             db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
             db.execute('CREATE TABLE IF NOT EXISTS migrated_deadlines(id TEXT PRIMARY KEY, block_id TEXT NOT NULL)')
@@ -93,13 +99,14 @@ class Store:
         sid=uuid.uuid4().hex
         with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
         return sid
-    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False, dday=None):
+    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False, dday=None, dday_days=None, lunar_month=None, lunar_day=None, lunar_leap=None):
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
         if type(start_at) is not int or not 0<=start_at<=4102444800: raise ValueError('잘못된 시작 시간')
         if type(all_day) is not bool or (dday is not None and type(dday) is not bool) or (lock is not None and type(lock) is not bool) or (photo is not None and type(photo) is not bool): raise ValueError('일정 옵션 확인')
+        if dday_days is not None and (type(dday_days) is not int or not 0<=dday_days<=3660): raise ValueError('D-Day 표시 기간은 0~3660일')
         if all_day:
-            if type(duration) is not int or not 86400<=duration<=366*86400 or duration%86400 or datetime.fromtimestamp(start_at,KST).hour or datetime.fromtimestamp(start_at,KST).minute or datetime.fromtimestamp(start_at,KST).second or repeat not in ('once','yearly'): raise ValueError('종일 일정 날짜 및 반복 확인')
+            if type(duration) is not int or not 86400<=duration<=366*86400 or duration%86400 or datetime.fromtimestamp(start_at,KST).hour or datetime.fromtimestamp(start_at,KST).minute or datetime.fromtimestamp(start_at,KST).second or repeat not in ('once','yearly','lunar_yearly'): raise ValueError('종일 일정 날짜 및 반복 확인')
             lock=False; photo=False
         else:
             if type(duration) is not int or not 60<=duration<=86400: raise ValueError('시간 길이는 1~1440분')
@@ -113,12 +120,23 @@ class Store:
             if dday is None:
                 old=db.execute('SELECT dday FROM time_blocks WHERE id=?',(block_id,)).fetchone()
                 dday=bool(old['dday']) if old else False
+            old=db.execute('SELECT dday_days,lunar_month,lunar_day,lunar_leap FROM time_blocks WHERE id=?',(block_id,)).fetchone()
+            dday_days=dday_days if dday_days is not None else old['dday_days'] if old else 30
+            if repeat=='lunar_yearly':
+                lunar_month=lunar_month if lunar_month is not None else old['lunar_month'] if old else 0
+                lunar_day=lunar_day if lunar_day is not None else old['lunar_day'] if old else 0
+                lunar_leap=lunar_leap if lunar_leap is not None else bool(old['lunar_leap']) if old else False
+                if not all_day or type(lunar_month) is not int or not 1<=lunar_month<=12 or type(lunar_day) is not int or not 1<=lunar_day<=30 or type(lunar_leap) is not bool: raise ValueError('음력 월/일 및 윤달 확인')
+                anchor=datetime.fromtimestamp(start_at,KST).date()
+                if not 1970<=anchor.year<=2050: raise ValueError('음력 반복 지원 시작 연도: 1970~2050')
+                if not lunar_occurrences(anchor,lunar_month,lunar_day,lunar_leap,anchor.year-1,2050): raise ValueError('지원 범위 내 음력 회차 없음')
+            else: lunar_month=lunar_day=0; lunar_leap=False
             dday=bool(dday and all_day)
             if block_id is None:
                 block_id=uuid.uuid4().hex
-                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day,dday) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday)))
+                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day,dday,dday_days,lunar_month,lunar_day,lunar_leap) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),dday_days,lunar_month,lunar_day,int(lunar_leap)))
             else:
-                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=?,dday=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),block_id)).rowcount
+                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=?,dday=?,dday_days=?,lunar_month=?,lunar_day=?,lunar_leap=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),dday_days,lunar_month,lunar_day,int(lunar_leap),block_id)).rowcount
                 if not changed: return None
                 db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
         return block_id
@@ -264,7 +282,9 @@ class Store:
                 if b['all_day']:
                     first=datetime.fromtimestamp(b['start_at'],KST).date()
                     begins=[first]
-                    if b['repeat']=='yearly':
+                    if b['repeat']=='lunar_yearly':
+                        begins=lunar_occurrences(first,b['lunar_month'],b['lunar_day'],bool(b['lunar_leap']),d.year-2,d.year)
+                    elif b['repeat']=='yearly':
                         begins=[]
                         for y in (d.year-1,d.year):
                             if y<first.year: continue
@@ -548,7 +568,7 @@ class Store:
             blocks=[dict(r) for r in db.execute('SELECT * FROM time_blocks ORDER BY start_at,id')]
         active=[]
         for b in blocks:
-            b['lock']=None if b['lock'] is None else bool(b['lock']); b['photo']=bool(b['photo']); b['all_day']=bool(b['all_day']); b['dday']=bool(b['dday'])
+            b['lock']=None if b['lock'] is None else bool(b['lock']); b['photo']=bool(b['photo']); b['all_day']=bool(b['all_day']); b['dday']=bool(b['dday']); b['lunar_leap']=bool(b['lunar_leap'])
             if b['all_day']: continue
             start=self.occurrence(b,now)
             if start is not None:
@@ -565,7 +585,9 @@ class Store:
             first=datetime.fromtimestamp(b['start_at'],KST).date()
             length=timedelta(days=b['duration']//86400)
             starts=[first]
-            if b['repeat']=='yearly':
+            if b['repeat']=='lunar_yearly':
+                starts=lunar_occurrences(first,b['lunar_month'],b['lunar_day'],bool(b['lunar_leap']),today.year-2,2050)
+            elif b['repeat']=='yearly':
                 starts=[]
                 for year in range(max(first.year,today.year-1),max(first.year,today.year)+9):
                     try: starts.append(first.replace(year=year))
@@ -574,6 +596,7 @@ class Store:
             if not possible: continue
             start=min(possible); end=start+length-timedelta(days=1)
             days=(start-today).days
+            if days>b['dday_days']: continue
             due=int(datetime.combine(start,datetime.min.time(),KST).timestamp())
             result.append(dict(id=b['id'],title=b['title'],theme=b['theme'],due=due,start_day=start.isoformat(),
                                end_day=end.isoformat(),days_left=days,dday='진행 중' if days<=0 and end>start else self.deadline_label(days),done=0))
@@ -594,7 +617,7 @@ class Store:
         with self.db() as db:
             done={r['key'] for r in db.execute("SELECT key FROM occurrence_completions WHERE key LIKE 'block:%'")}
         active=[b for b in state['active_blocks'] if 'block:'+b['id']+':'+str(b['occurrence_start']) not in done]
-        return dict(version='0.10.10',server_time=state['server_time'],active_blocks=active,
+        return dict(version='0.10.11',server_time=state['server_time'],active_blocks=active,
                     plan_status=dict(planned_focus=plan['planned_focus'],night=plan['night']))
     @staticmethod
     def deadline_label(days):
@@ -738,6 +761,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/macros': return self.respond(200,{'macros':s.macros()})
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
+                if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,'json'))
                 if path=='/api/dday': return self.respond(200,s.dday_items())
                 if path=='/api/current': return self.respond(200,s.current_schedule())
                 if path=='/api/focus': return self.respond(200,s.focus_state())
@@ -745,12 +769,14 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.10','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.11','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path=='/api/calendar/import' else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json')))
+                if path=='/api/calendar/import': return self.respond(200,calendar_io.import_calendar(s,data.get('format'),data.get('content')))
                 if path=='/api/app-settings':
                     return self.respond(200,{'settings':s.save_app_settings(data.get('values',{}),data.get('seed',{}))})
                 if path=='/api/themes':
@@ -788,7 +814,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok=s.delete_class(data['id'])
                     return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/blocks':
-                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'),data.get('lock'),data.get('photo'),data.get('all_day',False),data.get('dday'))
+                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'),data.get('lock'),data.get('photo'),data.get('all_day',False),data.get('dday'),data.get('dday_days'),data.get('lunar_month'),data.get('lunar_day'),data.get('lunar_leap'))
                     return self.respond(200 if data.get('id') else 201,{'id':bid}) if bid else self.respond(404,{'error':'없는 시간 블록'})
                 if path=='/api/blocks/delete':
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')
@@ -804,7 +830,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')
                     ok=s.acknowledge(data['id']); return self.respond(200 if ok else 404,{'ok':ok})
             return self.respond(404,{'error':'없는 경로'})
-        except (ValueError,TypeError,OverflowError,UnicodeError) as e: return self.respond(400,{'error':str(e)})
+        except (ValueError,TypeError,OverflowError,UnicodeError,KeyError,AttributeError) as e: return self.respond(400,{'error':str(e)})
         except sqlite3.Error: return self.respond(503,{'error':'DB 오류; 재시도 필요'})
     def log_message(self,fmt,*args):
         # Don't log bearer keys or request bodies.
@@ -839,7 +865,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.10 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.11 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()

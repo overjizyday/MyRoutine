@@ -64,7 +64,7 @@ class PlanUpgradeTests(unittest.TestCase):
         state=self.s.focus_state(at)
         self.assertEqual(state['active_blocks'][0]['title'],'집중 일정')
         self.assertTrue(state['active_blocks'][0]['lock'])
-        self.assertEqual(state['version'],'0.10.10')
+        self.assertEqual(state['version'],'0.10.11')
         self.assertEqual(self.s.focus_state(at+3600)['active_blocks'],[])
 
     def test_completion_photo_and_repeat(self):
@@ -116,7 +116,7 @@ class PlanUpgradeTests(unittest.TestCase):
         self.assertEqual(len(self.s.agenda('2027-01-02')['items']),1)
         self.s=Store(self.s.path)
         self.assertEqual(len(self.s.dday_items(at)['items']),1)
-        self.s.save_block('교류','생일',at,86400,'yearly',all_day=True,dday=True)
+        self.s.save_block('교류','생일',at,86400,'yearly',all_day=True,dday=True,dday_days=366)
         self.s.save_block('공부','시험기간',at,86400*3,'once',all_day=True,dday=True)
         self.assertEqual(next(x for x in self.s.dday_items(at+86400)['items'] if x['title']=='시험기간')['dday'],'진행 중')
         self.assertEqual(next(x for x in self.s.dday_items(at+86400)['items'] if x['title']=='생일')['start_day'],'2028-01-02')
@@ -129,3 +129,24 @@ class PlanUpgradeTests(unittest.TestCase):
         result=self.s.current_schedule(at+1800)
         self.assertEqual(result['active']['title'],'현재')
         self.assertEqual(result['next']['title'],'다음')
+
+    def test_lunar_dday_and_interchange(self):
+        from datetime import datetime, date
+        from server.server import KST
+        from server.lunar import lunar_date
+        from server import calendar_io
+        self.assertEqual(lunar_date(2026,8,15),date(2026,9,25))
+        self.assertEqual(lunar_date(2027,1,1),date(2027,2,7))
+        at=int(datetime(2027,1,1,tzinfo=KST).timestamp())
+        bid=self.s.save_block('교류','음력 생일',at,86400,'lunar_yearly',all_day=True,dday=True,lunar_month=1,lunar_day=1)
+        self.assertEqual(self.s.dday_items(at)['items'],[])
+        self.assertEqual(self.s.dday_items(at+10*86400)['items'][0]['days_left'],27)
+        self.assertEqual(self.s.agenda('2027-02-07')['items'][0]['id'],bid)
+        payload=calendar_io.export_calendar(self.s,'json')
+        other=Store(Path(self.tmp.name)/'other.sqlite3')
+        self.assertEqual(calendar_io.import_calendar(other,'json',payload['content'])['blocks'],1)
+        self.assertEqual(calendar_io.import_calendar(other,'json',payload['content'])['duplicates'],1)
+        self.assertEqual(other.agenda('2027-02-07')['items'][0]['id'],bid)
+        ics=calendar_io.export_calendar(self.s,'ics')['content']
+        self.assertIn('DTSTART;VALUE=DATE:20270207',ics)
+        self.assertGreater(calendar_io.import_calendar(other,'ics',ics)['blocks'],0)
