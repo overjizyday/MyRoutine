@@ -297,7 +297,23 @@ def calendar_range(store,bid,start,days):
                     conflicts=sum(map(len,conflicts.values())))
 
 
-def reset_main(store,branch,confirm):
+def reset_payload(store):
+    # Keep the writer lock while reading the calendar and legacy reminder metadata.
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        return reset_snapshot(store,db)
+
+def reset_snapshot(store,db):
+    data=snapshot(store)
+    content=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+    if len(content.encode())>5*1024*1024:raise ValueError('백업이 5MB를 초과했습니다. 초기화하지 않았습니다.')
+    # Legacy reminders are kept as disabled rows, not exported into the calendar.
+    legacy=[dict(r) for r in db.execute('SELECT * FROM schedules WHERE active=1 ORDER BY id')]
+    # next_at can advance naturally when reminders fire; conservative retry is safe.
+    digest=hashlib.sha256(json.dumps([data,legacy],sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+    return dict(format='json',content=content,filename='MyRoutine-before-reset-'+datetime.now(KST).strftime('%Y%m%d-%H%M%S')+'.json',digest=digest)
+
+def reset_main(store,branch,confirm,digest=None):
     """Reset only main, atomically preserving a recoverable calendar branch.
     Review/photos and configuration remain in the live database.
     Old reminder rows remain as disabled history, not as reactivated imports.
@@ -307,13 +323,15 @@ def reset_main(store,branch,confirm):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         # The RESERVED writer lock protects the read-only snapshot from concurrent writes.
-        data=snapshot(store)
+        prepared=reset_snapshot(store,db)
+        if not isinstance(digest,str) or digest!=prepared['digest']:raise ValueError('백업 이후 일정이 변경되었거나 백업이 없습니다. 다시 내보낸 뒤 초기화하세요.')
+        data=json.loads(prepared['content'])
         counts={k:len(data[k]) for k in ('blocks','plans','classes')}
         backup=None
         if any(counts.values()):
             if db.execute('SELECT COUNT(*) FROM calendar_branches').fetchone()[0]>=30:
                 raise ValueError('백업 브랜치 공간이 부족합니다. 브랜치 하나를 정리한 뒤 다시 시도하세요.')
-            content=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+            content=prepared['content']
             if len(content.encode())>5*1024*1024:
                 raise ValueError('백업이 5MB를 초과하여 초기화를 중단했습니다. 서버 DB를 별도로 백업하세요.')
             dates=[datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in data['blocks']]

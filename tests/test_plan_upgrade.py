@@ -216,7 +216,7 @@ class PlanUpgradeTests(unittest.TestCase):
         with self.assertRaises(ValueError): c.reset_main(self.s,'main','')
         with self.assertRaises(ValueError): c.reset_main(self.s,imported['id'],'Main 초기화')
         self.assertEqual(len(self.s.blocks()['blocks']),1)
-        result=c.reset_main(self.s,'main','Main 초기화')
+        result=c.reset_main(self.s,'main','Main 초기화',c.reset_payload(self.s)['digest'])
         self.assertEqual((result['blocks'],result['plans'],result['classes']),(1,1,1))
         self.assertEqual(self.s.agenda('2025-01-02')['items'],[])
         self.assertEqual(self.s.plan('2025-01-02')['exception'],'')
@@ -230,8 +230,8 @@ class PlanUpgradeTests(unittest.TestCase):
         self.assertEqual(c.merge_branch(self.s,result['backup_id'])['blocks'],1)
         self.assertEqual(self.s.plan('2025-01-02')['exception'],'예외 사유')
         self.assertIn((cid,'2025-01-02'),self.s.class_exceptions())
-        self.assertEqual(c.reset_main(self.s,'main','Main 초기화')['blocks'],1)
-        self.assertEqual(c.reset_main(self.s,'main','Main 초기화')['backup_id'],None)
+        self.assertEqual(c.reset_main(self.s,'main','Main 초기화',c.reset_payload(self.s)['digest'])['blocks'],1)
+        self.assertEqual(c.reset_main(self.s,'main','Main 초기화',c.reset_payload(self.s)['digest'])['backup_id'],None)
     def test_reset_main_refuses_without_backup_space(self):
         from datetime import datetime
         from server.server import KST
@@ -240,5 +240,23 @@ class PlanUpgradeTests(unittest.TestCase):
         self.s.save_block('기타','유지',at,86400,'once',all_day=True)
         with self.s.db() as db:
             db.executemany('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',[(str(i),'test',0,'{}','{}') for i in range(30)])
-        with self.assertRaises(ValueError): c.reset_main(self.s,'main','Main 초기화')
+        with self.assertRaises(ValueError): c.reset_main(self.s,'main','Main 초기화',c.reset_payload(self.s)['digest'])
         self.assertEqual(self.s.agenda('2027-01-02')['items'][0]['title'],'유지')
+
+    def test_reset_requires_matching_export(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        import json
+        at=int(datetime(2027,1,2,tzinfo=KST).timestamp())
+        self.s.save_block('기타','처음',at,86400,'once',all_day=True)
+        backup=c.reset_payload(self.s)
+        self.assertEqual(json.loads(backup['content'])['blocks'][0]['title'],'처음')
+        with self.assertRaises(ValueError):c.reset_main(self.s,'main','Main 초기화')
+        self.s.save_block('기타','변경',at,86400,'once',all_day=True)
+        with self.assertRaises(ValueError):c.reset_main(self.s,'main','Main 초기화',backup['digest'])
+        self.assertEqual(len(self.s.blocks()['blocks']),2)
+        fresh=c.reset_payload(self.s)
+        result=c.reset_main(self.s,'main','Main 초기화',fresh['digest'])
+        self.assertEqual(c.branch_row(self.s,result['backup_id'])['content'],fresh['content'])
+        self.assertEqual(self.s.blocks()['blocks'],[])

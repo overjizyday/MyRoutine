@@ -7,6 +7,8 @@ import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.time.*;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.*;
 
@@ -17,6 +19,8 @@ public class CalendarActivity extends Activity {
     private boolean weekly,busy,updatingSpinner;
     private String branch="main";
     private int generation;
+    private static final int RESET_EXPORT=91;
+    private String resetIdentity="";
     private JSONArray branches=new JSONArray(),days=new JSONArray();
     private Spinner selector;
     private TextView heading,status,detailsTitle,branchInfo;
@@ -29,7 +33,7 @@ public class CalendarActivity extends Activity {
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);
         try{String d=state==null?getIntent().getStringExtra("day"):state.getString("day");if(d!=null)selected=LocalDate.parse(d);}catch(Exception ignored){}
         String b=state==null?getIntent().getStringExtra("branch"):state.getString("branch");if(b!=null)branch=b;
-        weekly=state!=null&&state.getBoolean("weekly");
+        weekly=state!=null&&state.getBoolean("weekly");if(state!=null)resetIdentity=state.getString("resetIdentity","");
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         setContentView(scroll);scroll.addView(root);RoutineUi.screen(this,scroll,root);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());scroll.setPadding(a.left,a.top,a.right,a.bottom);return i;});scroll.requestApplyInsets();}
@@ -65,7 +69,7 @@ public class CalendarActivity extends Activity {
             }});
         loadBranches();
     }
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("day",selected.toString());state.putString("branch",branch);state.putBoolean("weekly",weekly);}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("day",selected.toString());state.putString("branch",branch);state.putBoolean("weekly",weekly);state.putString("resetIdentity",resetIdentity);}
     private JSONObject call(String path,JSONObject payload)throws Exception{return Api.request(this,config.getString("address",""),config.getString("token",""),"/api/calendar/"+path,payload);}
     private JSONObject meta(){for(int i=0;i<branches.length();i++){JSONObject x=branches.optJSONObject(i);if(x!=null&&branch.equals(x.optString("id")))return x;}return null;}
     private void loadBranches(){
@@ -147,16 +151,42 @@ public class CalendarActivity extends Activity {
         if(busy||!branch.equals("main"))return;
         EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Main 초기화");
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Main 일정 전체 초기화")
-            .setMessage("일반·반복·종일 일정, D-Day, 하루 계획 및 대학 시간표(휴강 포함)를 모두 비웁니다. 기존 예약 알림은 중지됩니다. 초기화 전 일정은 백업 브랜치에 보관합니다. 가져온 브랜치, 테마, 앱 설정, 완료 기록 및 사진은 유지됩니다.\n\n계속하려면 Main 초기화 를 입력하세요.")
+            .setMessage("일반·반복·종일 일정, D-Day, 하루 계획 및 대학 시간표(휴강 포함)를 모두 비웁니다. 기존 예약 알림은 중지됩니다. JSON 백업 파일을 먼저 저장한 뒤 초기화하며 서버에도 백업 브랜치를 보관합니다. 가져온 브랜치, 테마, 앱 설정, 완료 기록 및 사진은 유지됩니다.\n\n계속하려면 Main 초기화 를 입력하세요.")
             .setView(input).setNegativeButton("취소",null).setPositiveButton("초기화",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!"Main 초기화".equals(input.getText().toString().trim())){input.setError("확인 문구를 정확하게 입력하세요");return;}
-            dialog.dismiss();mutate("reset","main");
+            dialog.dismiss();resetIdentity=identity();Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"MyRoutine-before-reset-"+LocalDateTime.now(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))+".json");startActivityForResult(i,RESET_EXPORT);
         }));dialog.show();
+    }
+    private String identity(){return config.getString("address","")+"\n"+config.getString("token","");}
+    @Override protected void onActivityResult(int req,int result,Intent data){
+        super.onActivityResult(req,result,data);
+        if(req!=RESET_EXPORT)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null){resetIdentity="";status.setText("백업 취소 · Main 유지");return;}
+        if(!resetIdentity.equals(identity())||!branch.equals("main")){resetIdentity="";status.setText("서버 또는 브랜치가 변경되어 초기화를 취소했습니다.");return;}
+        String base=config.getString("address",""),token=config.getString("token","");
+        android.net.Uri uri=data.getData();resetIdentity="";busy=true;updateControls();status.setText("JSON 백업 저장 중");
+        worker.execute(()->{
+            JSONObject resultData=null;String error="";
+            try{
+                JSONObject backup=Api.request(this,base,token,"/api/calendar/reset/prepare",new JSONObject().put("branch","main"));
+                byte[] bytes=backup.getString("content").getBytes(StandardCharsets.UTF_8);
+                try(OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){
+                    if(stream==null)throw new java.io.IOException("파일을 열 수 없습니다");
+                    stream.write(bytes);stream.flush();
+                }
+                if(isDestroyed()||isFinishing()||!base.equals(config.getString("address",""))||!token.equals(config.getString("token","")))throw new java.io.IOException("백업 저장됨 · 초기화 취소");
+                resultData=Api.request(this,base,token,"/api/calendar/reset",new JSONObject().put("branch","main").put("confirm","Main 초기화").put("digest",backup.getString("digest")));
+            }catch(Exception e){error=e.getMessage();}
+            JSONObject out=resultData;String err=error;runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;updateControls();
+                if(out==null){status.setText("초기화 미확인: "+err+" · 새로고침하여 확인하세요.");return;}
+                new AlertDialog.Builder(this).setTitle("Main 초기화 완료").setMessage("JSON 백업 저장 완료 · 일정 "+out.optInt("blocks")+"개 / 계획 "+out.optInt("plans")+"일 / 수업 "+out.optInt("classes")+"개 초기화. 서버 백업 브랜치에서도 복원할 수 있습니다.").setPositiveButton("확인",null).show();loadBranches();
+            });
+        });
     }
     private void mutate(String path,String id){
         if(busy||!id.equals(branch))return;busy=true;updateControls();status.setText("처리 중");
-        worker.execute(()->{JSONObject result=null;String error="";try{result=call(path,path.equals("reset")?new JSONObject().put("branch","main").put("confirm","Main 초기화"):new JSONObject().put("id",id));}catch(Exception e){error=e.getMessage();}
+        worker.execute(()->{JSONObject result=null;String error="";try{result=call(path,new JSONObject().put("id",id));}catch(Exception e){error=e.getMessage();}
             JSONObject out=result;String err=error;runOnUiThread(()->{if(isDestroyed())return;busy=false;updateControls();if(out==null){status.setText("처리 결과 확인 필요: "+err);return;}
                 branch="main";if(path.equals("reset"))new AlertDialog.Builder(this).setTitle("Main 초기화 완료").setMessage("삭제: 일반 일정 "+out.optInt("blocks")+"개 · 하루 계획 "+out.optInt("plans")+"일 · 수업 "+out.optInt("classes")+"개\n"+(out.isNull("backup_id")?"백업할 일정 없음":"초기화 백업 브랜치 생성 완료. 필요하면 다시 병합할 수 있습니다.")+"\n기존 예약 알림은 중지되고, 완료 기록 및 설정은 유지됩니다.").setPositiveButton("확인",null).show();if(path.equals("merge"))new AlertDialog.Builder(this).setTitle("병합 완료").setMessage("추가 일정 "+out.optInt("blocks")+"개 · 하루 계획 "+out.optInt("plans")+"일 · 수업 "+out.optInt("classes")+"개 · 중복 건너뜀 "+out.optInt("duplicates")+"건").setPositiveButton("확인",null).show();loadBranches();
             });});
