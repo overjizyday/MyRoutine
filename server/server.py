@@ -332,6 +332,26 @@ class Store:
             elif start is not None:
                 gaps.append(dict(start=start,end=minute)); start=None
         return len(covered),gaps
+    def draft_suggestions(self,day):
+        plan=self.plan(day); items=plan['items']; _,gaps=self.plan_coverage(day,items)
+        required={h['id'] for h in self.habit_status(day) if h['state']=='required'}
+        recommended={h['id'] for h in self.habit_status(day) if h['state']=='recommended'}
+        present={i.get('habit') for i in items if i['kind']=='normal'}
+        macros=self.macros()
+        candidates=[m for m in macros if m['habit'] in required and m['habit'] not in present]
+        candidates += [m for m in macros if m['title'] in ('수면','식사','아침 루틴','취침 준비') or (m['habit'] in recommended and m['habit'] not in present)]
+        additions=[]; conflicts=[]
+        for m in candidates:
+            if m['habit'] and m['habit'] in present: continue
+            start=m['start']; end=start+m['duration']
+            if not any(g['start']<=start and end<=g['end'] for g in gaps):
+                conflicts.append(m['title']); continue
+            o=self.theme_options(m['theme'])
+            item=dict(id=uuid.uuid4().hex,title=m['title'],theme=m['theme'],habit=m['habit'],start=start,end=end,kind='normal',lock=o.get('lock',False),photo=o.get('photo',False),completed=False)
+            if len(items)+len(additions)>=40: break
+            additions.append(item); present.add(m['habit'])
+            _,gaps=self.plan_coverage(day,items+additions)
+        return dict(items=additions,conflicts=conflicts)
     def save_plan(self,day,items,confirmed,exception=''):
         self.plan_date(day)
         if type(confirmed) is not bool or not isinstance(items,list) or len(items)>40: raise ValueError('계획 형식 확인')
@@ -568,6 +588,7 @@ class Handler(BaseHTTPRequestHandler):
                     s.save_plan(data.get('day'),data.get('items'),data.get('confirmed'),data.get('exception',''))
                     return self.respond(200,s.plan(data['day']))
                 if path=='/api/plans/get': return self.respond(200,s.plan(data.get('day')))
+                if path=='/api/plans/suggest': return self.respond(200,s.draft_suggestions(data.get('day')))
                 if path=='/api/deadlines':
                     did=s.save_deadline(data.get('title'),data.get('category'),data.get('course',''),data.get('due'),data.get('notes',''),data.get('offsets',[]),data.get('id'))
                     return self.respond(200 if data.get('id') else 201,{'id':did}) if did else self.respond(404,{'error':'없는 마감'})

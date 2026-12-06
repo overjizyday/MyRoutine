@@ -29,3 +29,7 @@ class PlanUpgradeTests(unittest.TestCase):
         m=dict(title='식사',theme='기타',start=720,duration=30,habit='')
         self.assertEqual(self.s.save_macros([m]),[m])
         self.assertEqual(self.s.macros(),[m])
+    def test_fixed_time_suggestions(self):
+        result=self.s.draft_suggestions('2027-01-02')
+        self.assertTrue(result['items'])
+        self.assertEqual(self.s.plan('2027-01-02')['items'],[])

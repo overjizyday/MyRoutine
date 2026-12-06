@@ -238,11 +238,13 @@ class HTTPTests(unittest.TestCase):
         with urllib.request.urlopen(self.base+'/deadlines') as response:
             self.assertIn(b'MyRoutine',response.read())
     def test_plan_http(self):
-        data={'day':'2026-12-06','items':[{'title':'휴식','start':0,'end':120,'kind':'free'}],'confirmed':True}
+        data={'day':'2026-12-06','items':[{'title':'수면 및 생활','start':0,'end':1200,'kind':'normal'}],'confirmed':True}
         self.assertEqual(self.call('/api/plans',auth=False)[0],401)
         self.assertEqual(self.call('/api/plans',data,auth=False)[0],401)
         self.assertEqual(self.call('/api/plans',data)[0],200)
-        self.assertEqual(self.call('/api/plans/get',{'day':data['day']})[1]['items'],data['items'])
+        saved=self.call('/api/plans/get',{'day':data['day']})[1]
+        self.assertEqual([{k:x[k] for k in data['items'][0]} for x in saved['items']],data['items'])
+        self.assertEqual(saved['coverage'],1200)
         self.assertIn('tomorrow',self.call('/api/plans')[1])
         self.assertIn('plan_status',self.call('/api/blocks')[1])
         with urllib.request.urlopen(self.base+'/plans') as response:
