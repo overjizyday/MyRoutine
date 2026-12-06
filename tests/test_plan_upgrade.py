@@ -64,5 +64,31 @@ class PlanUpgradeTests(unittest.TestCase):
         state=self.s.focus_state(at)
         self.assertEqual(state['active_blocks'][0]['title'],'집중 일정')
         self.assertTrue(state['active_blocks'][0]['lock'])
-        self.assertEqual(state['version'],'0.10.8')
+        self.assertEqual(state['version'],'0.10.9')
         self.assertEqual(self.s.focus_state(at+3600)['active_blocks'],[])
+
+    def test_completion_photo_and_repeat(self):
+        import base64, hashlib, time
+        from datetime import datetime
+        from server.server import KST
+        now=int(time.time())
+        day=datetime.fromtimestamp(now,KST).date().isoformat()
+        bid=self.s.save_block('공부','사진 일정',now-30,60,'daily',lock=True,photo=True)
+        row=next(r for r in self.s.agenda(day)['items'] if r['id']==bid)
+        key=row['completion_key']
+        jpeg=bytes.fromhex('ffd8ffd9')
+        data=base64.b64encode(jpeg).decode()
+        sha=hashlib.sha256(jpeg).hexdigest()
+        with self.assertRaises(ValueError): self.s.attach_evidence(key,data,sha)
+        self.assertTrue(self.s.complete_occurrence(day,key)['photo_pending'])
+        self.assertTrue(next(r for r in self.s.agenda(day)['items'] if r['id']==bid)['photo_pending'])
+        self.assertEqual(self.s.focus_state(now)['active_blocks'],[])
+        with self.assertRaises(ValueError): self.s.attach_evidence(key,data,'wrong')
+        self.assertTrue(self.s.attach_evidence(key,data,sha)['stored'])
+        self.assertTrue(self.s.attach_evidence(key,data,sha)['stored'])
+        self.assertFalse(any(r['id']==bid for r in self.s.agenda(day)['items']))
+        self.assertEqual(self.s.evidence(key),jpeg)
+        self.assertTrue(self.s.review(day)['items'][0]['photo_attached'])
+        from datetime import timedelta
+        tomorrow=(datetime.fromtimestamp(now,KST).date()+timedelta(days=1)).isoformat()
+        self.assertTrue(any(r['id']==bid for r in self.s.agenda(tomorrow)['items']))

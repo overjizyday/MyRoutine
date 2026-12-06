@@ -1,5 +1,5 @@
-"""MyRoutine v0.10.8: single-user, single receiving device, Python 3.10+."""
-import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
+"""MyRoutine v0.10.9: single-user, single receiving device, Python 3.10+."""
+import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +47,11 @@ class Store:
                 day TEXT PRIMARY KEY, items TEXT NOT NULL, confirmed INTEGER NOT NULL,
                 updated INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS routine_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS occurrence_completions(
+                key TEXT PRIMARY KEY, day TEXT NOT NULL, snapshot TEXT NOT NULL,
+                completed_at INTEGER NOT NULL, requires_photo INTEGER NOT NULL,
+                photo BLOB, photo_sha256 TEXT, attached_at INTEGER);
+            CREATE INDEX IF NOT EXISTS occurrence_completions_day ON occurrence_completions(day);
             CREATE TABLE IF NOT EXISTS class_exceptions(class_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(class_id,day));''')
             columns={r['name'] for r in db.execute('PRAGMA table_info(timetable)')}
             for name in ('professor','location','memo'):
@@ -227,7 +232,7 @@ class Store:
         while start<hi:
             if repeat!='weekdays' or datetime.fromtimestamp(start,KST).weekday()<5: yield start
             start+=step
-    def agenda(self, day):
+    def agenda(self, day, include_finished=False):
         d=self.plan_date(day)
         lo=int(datetime.combine(d,datetime.min.time(),KST).timestamp()); hi=lo+86400
         rows=[]
@@ -262,7 +267,74 @@ class Store:
         for i,p in enumerate(self.plan(day)['items']):
             if p['kind']!='free':
                 add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',lo+p['start']*60,lo+p['end']*60,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False))
-        return {'day':day,'items':sorted(rows,key=lambda r:(not r.get('all_day',False),r['start'],r['end'],r['title'])),'server_time':int(time.time())}
+        # Completion is per occurrence, not per repeating schedule. Plan IDs are stable across time edits.
+        with self.db() as db:
+            records={r['key']:dict(r) for r in db.execute('SELECT key,completed_at,requires_photo,photo_sha256 FROM occurrence_completions')}
+        visible=[]
+        for r in rows:
+            if r['source'] in ('block','plan','class') and not r.get('skipped') and not r.get('all_day'):
+                key=self.completion_key(r,lo)
+                record=records.get(key)
+                r['completion_key']=key
+                r['completed']=bool(record or r.get('completed'))
+                r['photo']=bool(record['requires_photo']) if record else bool(r.get('photo'))
+                r['photo_attached']=bool(record and record['photo_sha256'])
+                r['photo_pending']=r['completed'] and r['photo'] and not r['photo_attached']
+                if r['completed'] and not r['photo_pending'] and not include_finished: continue
+            visible.append(r)
+        return {'day':day,'items':sorted(visible,key=lambda r:(not r.get('all_day',False),r['start'],r['end'],r['title'])),'server_time':int(time.time())}
+    @staticmethod
+    def completion_key(row,day_start):
+        return row['source']+':'+row['id']+':'+str(day_start if row['source']=='plan' else row['start'])
+    def complete_occurrence(self,day,key):
+        self.plan_date(day)
+        if not isinstance(key,str) or len(key)>180: raise ValueError('일정 식별자 확인')
+        with self.db() as db:
+            old=db.execute('SELECT key,requires_photo,photo_sha256 FROM occurrence_completions WHERE key=?',(key,)).fetchone()
+        if old: return dict(key=key,completed=True,photo_pending=bool(old['requires_photo'] and not old['photo_sha256']))
+        row=next((r for r in self.agenda(day,True)['items'] if r.get('completion_key')==key),None)
+        if not row: raise ValueError('완료할 일정이 없습니다')
+        stamp=int(time.time())
+        if row['start']>stamp: raise ValueError('시작 전 일정은 완료할 수 없습니다')
+        requires=bool(row.get('photo'))
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('INSERT OR IGNORE INTO occurrence_completions(key,day,snapshot,completed_at,requires_photo) VALUES(?,?,?,?,?)',
+                       (key,day,json.dumps(row,ensure_ascii=False),stamp,int(requires)))
+            if row['source']=='plan':
+                plan=db.execute('SELECT items FROM daily_plans WHERE day=?',(day,)).fetchone()
+                if plan:
+                    items=json.loads(plan['items'])
+                    for i,item in enumerate(items):
+                        uid=item.get('id') or hashlib.sha256((day+':'+str(i)).encode()).hexdigest()[:32]
+                        if uid==row['id']: item.update(id=uid,completed=True)
+                    db.execute('UPDATE daily_plans SET items=?,updated=? WHERE day=?',(json.dumps(items,ensure_ascii=False),stamp,day))
+            result=db.execute('SELECT requires_photo,photo_sha256 FROM occurrence_completions WHERE key=?',(key,)).fetchone()
+        return dict(key=key,completed=True,photo_pending=bool(result['requires_photo'] and not result['photo_sha256']))
+    def attach_evidence(self,key,encoded,sha):
+        if not isinstance(key,str) or not isinstance(encoded,str) or len(encoded)>16*1024*1024 or not isinstance(sha,str): raise ValueError('사진 요청 확인')
+        try: photo=base64.b64decode(encoded,validate=True)
+        except (ValueError,binascii.Error): raise ValueError('사진 인코딩 확인')
+        if not 4<=len(photo)<=12*1024*1024 or not photo.startswith(b'\\xff\\xd8') or not photo.endswith(b'\\xff\\xd9'): raise ValueError('12MB 이하 JPEG 사진만 허용')
+        digest=hashlib.sha256(photo).hexdigest()
+        if not hmac.compare_digest(digest,sha): raise ValueError('사진 무결성 확인 실패')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT requires_photo,photo_sha256 FROM occurrence_completions WHERE key=?',(key,)).fetchone()
+            if not row or not row['requires_photo']: raise ValueError('먼저 일정 완료 후 사진을 첨부하세요')
+            if row['photo_sha256'] and row['photo_sha256']!=digest: raise ValueError('이미 다른 사진이 첨부되었습니다')
+            db.execute('UPDATE occurrence_completions SET photo=?,photo_sha256=?,attached_at=COALESCE(attached_at,?) WHERE key=?',(photo,digest,int(time.time()),key))
+        return dict(key=key,stored=True,sha256=digest)
+    def review(self,day):
+        self.plan_date(day)
+        with self.db() as db:
+            records=db.execute('SELECT key,snapshot,completed_at,requires_photo,photo_sha256,attached_at FROM occurrence_completions WHERE day=? ORDER BY completed_at',(day,)).fetchall()
+        return dict(day=day,items=[dict(json.loads(r['snapshot']),key=r['key'],completed=True,completed_at=r['completed_at'],
+            photo_pending=bool(r['requires_photo'] and not r['photo_sha256']),photo_attached=bool(r['photo_sha256']),attached_at=r['attached_at']) for r in records])
+    def evidence(self,key):
+        with self.db() as db:
+            row=db.execute('SELECT photo FROM occurrence_completions WHERE key=?',(key,)).fetchone()
+        return row['photo'] if row else None
     @staticmethod
     def occurrence(block,now):
         start=block['start_at']; repeat=block['repeat']
@@ -380,6 +452,7 @@ class Store:
         self.plan_date(day)
         if type(confirmed) is not bool or not isinstance(items,list) or len(items)>40: raise ValueError('계획 형식 확인')
         if not isinstance(exception,str) or len(exception)>200: raise ValueError('예외 사유 확인')
+        prior={i['id']:i for i in self.plan(day)['items']}
         clean=[]; seen_ids=set()
         for item in items:
             if not isinstance(item,dict): raise ValueError('계획 항목 확인')
@@ -393,6 +466,7 @@ class Store:
             seen_ids.add(uid); defaults=self.theme_options(theme)
             lock=item.get('lock',defaults.get('lock',False)); photo=item.get('photo',defaults.get('photo',False)); completed=item.get('completed',False)
             if any(type(x) is not bool for x in (lock,photo,completed)): raise ValueError('일정 옵션 확인')
+            completed=completed or bool(prior.get(uid,{}).get('completed'))
             clean.append(dict(title=title.strip(),start=start,end=end,kind=kind,id=uid,theme=theme,habit=habit if kind=='normal' else '',lock=lock if kind=='normal' else False,photo=photo if kind=='normal' else False,completed=completed if kind=='normal' else False))
         coverage,_=self.plan_coverage(day,clean)
         missing=[h['title'] for h in self.habit_status(day) if h['state']=='required' and not any(i['habit']==h['id'] and i['kind']=='normal' for i in clean)]
@@ -434,7 +508,7 @@ class Store:
                 night={'id':'night:'+start_day.isoformat(),'title':'취침 시간','occurrence_start':start,'occurrence_end':end}
         lo=int(datetime.combine(today,datetime.min.time(),KST).timestamp()); planned=None
         for item in current['items']:
-            if item.get('kind')=='normal' and item.get('lock') is True and item['start']<=minute<item['end']:
+            if item.get('kind')=='normal' and not item.get('completed') and item.get('lock') is True and item['start']<=minute<item['end']:
                 planned=dict(id='plan:'+item['id'],theme=item.get('theme',''),title=item['title'],occurrence_start=lo+item['start']*60,occurrence_end=lo+item['end']*60)
                 break
         return {'today':current,'tomorrow':tomorrow,'needs_plan':minute>=1320 and not tomorrow['confirmed'],'free_now':bool(free),'night':night,'planned_focus':planned,'server_time':now}
@@ -454,7 +528,10 @@ class Store:
     def focus_state(self,now=None):
         state=self.blocks(now)
         plan=state['plan_status']
-        return dict(version='0.10.8',server_time=state['server_time'],active_blocks=state['active_blocks'],
+        with self.db() as db:
+            done={r['key'] for r in db.execute("SELECT key FROM occurrence_completions WHERE key LIKE 'block:%'")}
+        active=[b for b in state['active_blocks'] if 'block:'+b['id']+':'+str(b['occurrence_start']) not in done]
+        return dict(version='0.10.9',server_time=state['server_time'],active_blocks=active,
                     plan_status=dict(planned_focus=plan['planned_focus'],night=plan['night']))
     @staticmethod
     def deadline_label(days):
@@ -599,10 +676,10 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.8','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.9','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=65536: return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path=='/api/app-settings':
@@ -610,6 +687,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/themes':
                     s.save_themes(data.get('themes')); return self.respond(200,{'themes':s.themes()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(data.get('day')))
+                if path=='/api/completion': return self.respond(200,s.complete_occurrence(data.get('day'),data.get('key')))
+                if path=='/api/completion/photo': return self.respond(200,s.attach_evidence(data.get('key'),data.get('jpeg'),data.get('sha256')))
+                if path=='/api/review': return self.respond(200,s.review(data.get('day')))
+                if path=='/api/review/photo':
+                    photo=s.evidence(data.get('key'))
+                    return self.respond(200,photo,'image/jpeg') if photo else self.respond(404,{'error':'사진 없음'})
                 if path=='/api/timetable/skip':
                     s.skip_class(data.get('id'),data.get('day'),data.get('skip')); return self.respond(200,{'ok':True})
                 if path=='/api/macros': return self.respond(200,{'macros':s.save_macros(data.get('macros'))})
@@ -687,7 +770,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.8 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.9 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
