@@ -690,6 +690,7 @@ class Store:
         days={datetime.fromtimestamp(x,KST).date().isoformat() for x in (now,now-EXPIRY)}
         set_events={}
         for day in days:
+            if not calendar_io.active_sets(self,day):continue
             for r in self.agenda(day)['items']:
                 if r.get('set_id') and not r.get('all_day') and not r.get('skipped') and not r.get('completed') and now-EXPIRY<=r['start']<=now:
                     sid='set:'+r['set_id']+':'+r['source']+':'+r['id']

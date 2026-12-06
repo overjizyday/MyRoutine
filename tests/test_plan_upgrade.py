@@ -290,3 +290,24 @@ class PlanUpgradeTests(unittest.TestCase):
         with self.assertRaises(ValueError):c.merge_branch(self.s,branch['id'])
         c.discard_branch(self.s,branch['id'])
         self.assertEqual(self.s.agenda('2025-01-03')['items'],[])
+
+    def test_move_main_blocks_into_set_preserves_identity_and_reset(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2025,1,2,10,tzinfo=KST).timestamp())
+        bid=self.s.save_block('공부','평상시 공부',at,3600,'daily',lock=True)
+        key=self.s.current_schedule(at)['active']['completion_key']
+        self.s.complete_occurrence('2025-01-02',key)
+        moved=c.move_main_blocks(self.s,[bid],'평상시')
+        self.assertEqual(self.s.blocks()['blocks'],[])
+        self.assertEqual(self.s.agenda('2025-01-02')['items'],[])
+        self.assertEqual(self.s.agenda('2025-01-03')['items'][0]['id'],bid)
+        c.configure_set(self.s,moved['id'],False)
+        self.assertEqual(self.s.agenda('2025-01-03')['items'],[])
+        c.configure_set(self.s,moved['id'],True)
+        self.assertEqual(self.s.agenda('2025-01-03')['items'][0]['title'],'평상시 공부')
+        c.reset_main(self.s,'main','Main 초기화',c.reset_payload(self.s)['digest'])
+        self.assertEqual(self.s.agenda('2025-01-03')['items'],[])
+        self.assertFalse(c.branches(self.s)['branches'][0]['enabled'])
+        self.assertEqual(self.s.review('2025-01-02')['items'][0]['title'],'평상시 공부')

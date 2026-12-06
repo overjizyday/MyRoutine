@@ -157,17 +157,18 @@ public class MainActivity extends Activity {
             if((!x.optBoolean("all_day")&&x.optLong("end")<System.currentTimeMillis()/1000)||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);
             if(!details.isEmpty())RoutineUi.label(card,details,14);
-            if(x.optString("source").equals("block")){
+            if(x.has("set_id")){RoutineUi.label(card,"일정 세트 · "+x.optString("set_name"),14);card.setOnClickListener(v->startActivity(new Intent(this,CalendarActivity.class).putExtra("branch",x.optString("set_id")).putExtra("day",selected.toString())));}
+            if(!x.has("set_id")&&x.optString("source").equals("block")){
                 card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
 
             }
-            if(x.optString("source").equals("class")){
+            if(!x.has("set_id")&&x.optString("source").equals("class")){
                 card.setOnClickListener(v->go(TimetableActivity.class));
                 final LocalDate occurrenceDay=selected;
                 RoutineUi.button(card,x.optBoolean("skipped")?"수업 복원":"이날 휴강").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());
             }
             
-            if(x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
+            if(!x.has("set_id")&&x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
             if(x.has("completion_key")&&x.optLong("start")<=System.currentTimeMillis()/1000){
                 String key=x.optString("completion_key"),day=selected.toString();
                 if(x.optBoolean("photo_pending")){
