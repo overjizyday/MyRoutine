@@ -1,7 +1,7 @@
 """Schedule interchange. JSON is authoritative; ICS uses standard Gregorian dates.
 No credentials, photos, or review archive are included. Import merges, never deletes.
 """
-import base64, hashlib, json, re, tempfile, time
+import base64, hashlib, json, re, tempfile, time, uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -130,7 +130,7 @@ def parse_ics(content):
         if name in event and name in ('RRULE','EXDATE','RDATE'):event['EXRULE']=({},'unsupported')
         event[name]=(params,value)
     return dict(blocks=result),skipped
-def import_calendar(store,fmt,content):
+def import_calendar(store,fmt,content,branch_id=None):
     if fmt not in ('json','ics') or not isinstance(content,str) or len(content.encode())>5*1024*1024:raise ValueError('5MB 이하 JSON/ICS 파일만 지원')
     if fmt=='json':
         data=json.loads(content.lstrip('\ufeff'));skipped=[]
@@ -176,6 +176,11 @@ def import_calendar(store,fmt,content):
             temp.skip_class(class_ids[x['id']],x['day'],True)
         with temp.db() as src,store.db() as dst:
             dst.execute('BEGIN IMMEDIATE')
+            if branch_id is not None:
+                branch=dst.execute('SELECT state,merge_result FROM calendar_branches WHERE id=?',(branch_id,)).fetchone()
+                if not branch:raise ValueError('없는 가져오기 브랜치')
+                if branch['state']=='merged':return json.loads(branch['merge_result'])
+                if branch['state']!='pending':raise ValueError('병합할 수 없는 브랜치')
             counts=dict(blocks=0,plans=0,classes=0,duplicates=0)
             inserted_classes=set()
             for table,mapping,label in [('time_blocks',block_ids,'blocks'),('timetable',class_ids,'classes')]:
@@ -205,4 +210,88 @@ def import_calendar(store,fmt,content):
                         for key,value in t.get('options',{}).items():
                             if key==target['name'] or key in target['children']:target.setdefault('options',{}).setdefault(key,value)
                 dst.execute("UPDATE routine_settings SET value=? WHERE key='themes'",(json.dumps(old,ensure_ascii=False),))
-        return dict(**counts,skipped=len(skipped),warnings=skipped[:10])
+            result=dict(**counts,skipped=len(skipped),warnings=skipped[:10])
+            if branch_id is not None:
+                dst.execute("UPDATE calendar_branches SET state='merged',merged_at=?,merge_result=? WHERE id=?",(int(time.time()),json.dumps(result,ensure_ascii=False),branch_id))
+        return result
+
+
+def stage_calendar(store,fmt,content,name):
+    """Parse and validate in an isolated database; never touch main schedule tables."""
+    if not isinstance(name,str) or not name.strip():name='가져온 일정'
+    name=name.strip()[:120]
+    with tempfile.TemporaryDirectory() as td:
+        scratch=type(store)(Path(td)/'branch.sqlite3')
+        info=import_calendar(scratch,fmt,content)
+        data=snapshot(scratch)
+        if not (data['blocks'] or data['plans'] or data['classes']):raise ValueError('가져올 수 있는 일정이 없습니다')
+        normalized=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+        if len(normalized.encode())>5*1024*1024:raise ValueError('변환된 일정이 5MB를 초과합니다')
+        dates=[datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in data['blocks']]
+        dates.extend(x['day'] for x in data['plans'])
+        dates.extend(x['first_date'] for x in data['classes'])
+        summary=dict(blocks=len(data['blocks']),plans=len(data['plans']),classes=len(data['classes']),skipped=info['skipped'],warnings=info['warnings'],first_day=min(dates),format=fmt)
+    bid=uuid.uuid4().hex
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute('SELECT COUNT(*) FROM calendar_branches').fetchone()[0]>=30:raise ValueError('브랜치 최대 30개 · 기존 브랜치를 정리하세요')
+        db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',(bid,name,int(time.time()),normalized,json.dumps(summary,ensure_ascii=False)))
+    return dict(id=bid,name=name,state='pending',**summary)
+
+def branches(store):
+    with store.db() as db:
+        rows=db.execute('SELECT id,name,created,state,summary,merged_at,merge_result FROM calendar_branches ORDER BY created DESC,id').fetchall()
+    return dict(branches=[dict(id=r['id'],name=r['name'],created=r['created'],state=r['state'],merged_at=r['merged_at'],
+        **json.loads(r['summary']),merge_result=json.loads(r['merge_result']) if r['merge_result'] else None) for r in rows])
+
+def branch_row(store,bid):
+    if not isinstance(bid,str) or not re.fullmatch(r'[a-f0-9]{32}',bid):raise ValueError('브랜치 ID 확인')
+    with store.db() as db:
+        row=db.execute('SELECT * FROM calendar_branches WHERE id=?',(bid,)).fetchone()
+    if not row:raise ValueError('없는 브랜치')
+    return dict(row)
+
+def merge_branch(store,bid):
+    row=branch_row(store,bid)
+    if row['state']=='merged':return json.loads(row['merge_result'])
+    return import_calendar(store,'json',row['content'],branch_id=bid)
+
+def discard_branch(store,bid):
+    branch_row(store,bid)
+    with store.db() as db:
+        # Removing a staged/merged snapshot never deletes anything from main.
+        db.execute('DELETE FROM calendar_branches WHERE id=?',(bid,))
+    return dict(ok=True)
+
+def calendar_range(store,bid,start,days):
+    first=store.plan_date(start)
+    if type(days) is not int or not 1<=days<=42:raise ValueError('조회 범위는 1~42일')
+    store.plan_date((first+timedelta(days=days-1)).isoformat())
+    def read(source,conflicts):
+        result=[]
+        for i in range(days):
+            day=(first+timedelta(days=i)).isoformat()
+            rows=source.agenda(day,include_finished=True)['items']
+            items=[]
+            for x in rows[:60]:
+                # Compact data for month/week rendering; don't return photo bytes.
+                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday') if k in x}
+                row['conflict']=x['id'] in conflicts.get(x['source'],set()) or (x['source']=='plan' and day in conflicts.get('plan_days',set()))
+                items.append(row)
+            result.append(dict(day=day,items=items,count=len(rows)))
+        return result
+    if bid=='main':return dict(branch='main',days=read(store,{}),conflicts=0)
+    branch=branch_row(store,bid)
+    data=json.loads(branch['content'])
+    with store.db() as db:
+        live_blocks={r[0] for r in db.execute('SELECT id FROM time_blocks')}
+        live_classes={r[0] for r in db.execute('SELECT id FROM timetable')}
+        live_days={r[0] for r in db.execute('SELECT day FROM daily_plans')}
+    conflicts=dict(block={x['id'] for x in data['blocks']} & live_blocks,
+                   **{'class':{x['id'] for x in data['classes']} & live_classes},
+                   plan_days={x['day'] for x in data['plans']} & live_days)
+    with tempfile.TemporaryDirectory() as td:
+        scratch=type(store)(Path(td)/'preview.sqlite3')
+        import_calendar(scratch,'json',branch['content'])
+        return dict(branch=bid,state=branch['state'],name=branch['name'],days=read(scratch,conflicts),
+                    conflicts=sum(map(len,conflicts.values())))

@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.11: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.12: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -58,6 +58,10 @@ class Store:
                 completed_at INTEGER NOT NULL, requires_photo INTEGER NOT NULL,
                 photo BLOB, photo_sha256 TEXT, attached_at INTEGER);
             CREATE INDEX IF NOT EXISTS occurrence_completions_day ON occurrence_completions(day);
+            CREATE TABLE IF NOT EXISTS calendar_branches(
+                id TEXT PRIMARY KEY,name TEXT NOT NULL,created INTEGER NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending',content TEXT NOT NULL,summary TEXT NOT NULL,
+                merged_at INTEGER,merge_result TEXT);
             CREATE TABLE IF NOT EXISTS class_exceptions(class_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(class_id,day));''')
             columns={r['name'] for r in db.execute('PRAGMA table_info(timetable)')}
             for name in ('professor','location','memo'):
@@ -617,7 +621,7 @@ class Store:
         with self.db() as db:
             done={r['key'] for r in db.execute("SELECT key FROM occurrence_completions WHERE key LIKE 'block:%'")}
         active=[b for b in state['active_blocks'] if 'block:'+b['id']+':'+str(b['occurrence_start']) not in done]
-        return dict(version='0.10.11',server_time=state['server_time'],active_blocks=active,
+        return dict(version='0.10.12',server_time=state['server_time'],active_blocks=active,
                     plan_status=dict(planned_focus=plan['planned_focus'],night=plan['night']))
     @staticmethod
     def deadline_label(days):
@@ -761,6 +765,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/macros': return self.respond(200,{'macros':s.macros()})
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
+                if path=='/api/calendar/branches': return self.respond(200,calendar_io.branches(s))
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,'json'))
                 if path=='/api/dday': return self.respond(200,s.dday_items())
                 if path=='/api/current': return self.respond(200,s.current_schedule())
@@ -769,14 +774,17 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.11','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.12','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path=='/api/calendar/import' else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json')))
-                if path=='/api/calendar/import': return self.respond(200,calendar_io.import_calendar(s,data.get('format'),data.get('content')))
+                if path=='/api/calendar/import': return self.respond(201,calendar_io.stage_calendar(s,data.get('format'),data.get('content'),data.get('name','가져온 일정')))
+                if path=='/api/calendar/range': return self.respond(200,calendar_io.calendar_range(s,data.get('branch','main'),data.get('start'),data.get('days')))
+                if path=='/api/calendar/merge': return self.respond(200,calendar_io.merge_branch(s,data.get('id')))
+                if path=='/api/calendar/discard': return self.respond(200,calendar_io.discard_branch(s,data.get('id')))
                 if path=='/api/app-settings':
                     return self.respond(200,{'settings':s.save_app_settings(data.get('values',{}),data.get('seed',{}))})
                 if path=='/api/themes':
@@ -865,7 +873,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.11 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.12 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()

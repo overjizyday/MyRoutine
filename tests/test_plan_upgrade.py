@@ -64,7 +64,7 @@ class PlanUpgradeTests(unittest.TestCase):
         state=self.s.focus_state(at)
         self.assertEqual(state['active_blocks'][0]['title'],'집중 일정')
         self.assertTrue(state['active_blocks'][0]['lock'])
-        self.assertEqual(state['version'],'0.10.11')
+        self.assertEqual(state['version'],'0.10.12')
         self.assertEqual(self.s.focus_state(at+3600)['active_blocks'],[])
 
     def test_completion_photo_and_repeat(self):
@@ -150,3 +150,45 @@ class PlanUpgradeTests(unittest.TestCase):
         ics=calendar_io.export_calendar(self.s,'ics')['content']
         self.assertIn('DTSTART;VALUE=DATE:20270207',ics)
         self.assertGreater(calendar_io.import_calendar(other,'ics',ics)['blocks'],0)
+
+    def test_calendar_branches_are_isolated_until_merge(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2027,1,2,10,tzinfo=KST).timestamp())
+        source=Store(Path(self.tmp.name)/'source')
+        bid=source.save_block('공부','가져올 일정',at,3600,'weekly',lock=True)
+        source.save_plan('2027-01-02',[dict(title='계획',start=0,end=480)],False)
+        payload=c.export_calendar(source,'json')['content']
+        branch=c.stage_calendar(self.s,'json',payload,'테스트')
+        self.assertEqual(self.s.agenda('2027-01-02')['items'],[])
+        self.assertEqual(self.s.current_schedule(at)['active'],None)
+        self.s=Store(self.s.path)
+        self.assertEqual(c.branches(self.s)['branches'][0]['id'],branch['id'])
+        preview=c.calendar_range(self.s,branch['id'],'2027-01-01',7)
+        self.assertEqual(len(preview['days'][1]['items']),2)
+        self.assertEqual(preview['conflicts'],0)
+        self.s.save_plan('2027-01-02',[dict(title='기존 계획',start=60,end=120)],False)
+        self.assertEqual(c.calendar_range(self.s,branch['id'],'2027-01-02',1)['conflicts'],1)
+        result=c.merge_branch(self.s,branch['id'])
+        self.assertEqual((result['blocks'],result['plans'],result['duplicates']),(1,0,1))
+        self.assertEqual(c.merge_branch(self.s,branch['id']),result)
+        self.assertEqual(self.s.plan('2027-01-02')['items'][0]['title'],'기존 계획')
+        self.assertEqual(self.s.current_schedule(at)['active']['id'],bid)
+        c.discard_branch(self.s,branch['id'])
+        self.assertEqual(c.branches(self.s)['branches'],[])
+        self.assertEqual(self.s.current_schedule(at)['active']['id'],bid)
+    def test_calendar_discard_pending_and_range(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2027,1,2,tzinfo=KST).timestamp())
+        source=Store(Path(self.tmp.name)/'other')
+        source.save_block('기타','기간',at,3*86400,'once',all_day=True)
+        branch=c.stage_calendar(self.s,'json',c.export_calendar(source,'json')['content'],'검토')
+        preview=c.calendar_range(self.s,branch['id'],'2027-01-01',7)
+        self.assertEqual([x['count'] for x in preview['days']],[0,1,1,1,0,0,0])
+        c.discard_branch(self.s,branch['id'])
+        with self.assertRaises(ValueError): c.merge_branch(self.s,branch['id'])
+        with self.assertRaises(ValueError): c.calendar_range(self.s,'main','2027-01-01',43)
+        self.assertEqual(sum(x['count'] for x in c.calendar_range(self.s,'main','2027-01-01',7)['days']),0)
