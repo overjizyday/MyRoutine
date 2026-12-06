@@ -59,7 +59,7 @@ public class BlockActivity extends Activity {
         days=field(root,"기간(일)",3,true);days.setText("1");
         lock=new Switch(this);lock.setText("일정 중 집중 모드");root.addView(lock);
         photo=new Switch(this);photo.setText("사진 첨부 권장");root.addView(photo);
-        themePicker.onChange(()->{if(editing==null){JSONObject o=themePicker.options();lock.setChecked(o.optBoolean("lock"));photo.setChecked(o.optBoolean("photo"));}});
+        themePicker.onChange(()->{if(editing==null){JSONObject o=themePicker.options();lock.setChecked(o.optBoolean("lock",themePicker.selected().equals(getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE).getString("theme","공부"))||themePicker.selected().startsWith(getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE).getString("theme","공부")+" / ")));photo.setChecked(o.optBoolean("photo"));}});
         allDay.setOnCheckedChangeListener((v,x)->{visibility();if(repeat!=null)repeat.setSelection(0);});
         Button advanced=button(root,"고급 설정");priority=field(root,"겹칠 때 우선순위 (0~9)",1,true);priority.setVisibility(android.view.View.GONE);advanced.setOnClickListener(v->priority.setVisibility(priority.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));
         repeat=new Spinner(this);

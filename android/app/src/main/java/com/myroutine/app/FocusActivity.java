@@ -32,9 +32,9 @@ public class FocusActivity extends Activity {
         }
         label(root,"집중 모드",24);
         button(root,"뒤로").setOnClickListener(v->finish());
-        label(root,"시간 블록의 테마와 연결됩니다. 학기 시간표와는 별개입니다. 집중 모드를 활성화하면 두 권한이 허용된 상태에서 앱 제한이 자동 적용됩니다. 해제는 이 화면에서 할 수 있습니다. 하루 계획에서 취침 집중을 켠 경우에도 이 화면에서 종료할 수 있습니다.",16);
+        label(root,"일정의 집중 옵션이 켜져 있으면 자동 적용됩니다. 기존 일정의 옵션이 비어 있는 경우에만 아래 테마를 사용합니다. 하루 계획은 저장된 집중 일정부터 적용됩니다. 집중 모드 활성화, 수신 서비스 및 두 권한이 필요합니다. 해제는 이 화면에서 할 수 있습니다. 하루 계획에서 취침 집중을 켠 경우에도 이 화면에서 종료할 수 있습니다.",16);
         state=label(root,"",18);
-        theme=new EditText(this);theme.setSingleLine(true);theme.setHint("시간 블록의 테마 (예: 공부)");
+        theme=new EditText(this);theme.setSingleLine(true);theme.setHint("기존 일정용 테마 (예: 공부)");
         theme.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
         theme.setText(prefs.getString("theme","공부"));RoutineUi.field(theme);RoutineUi.append(root,theme,4,6);
         button(root,"설정 저장 및 집중 모드 활성화").setOnClickListener(v->{

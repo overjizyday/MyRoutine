@@ -41,3 +41,18 @@ class PlanUpgradeTests(unittest.TestCase):
         self.assertTrue(self.s.agenda('2028-01-02')['items'][0]['all_day'])
         self.assertEqual(self.s.plan('2028-01-02')['coverage'],0)
         self.assertIsNone(self.s.blocks(at)['active'])
+    def test_focus_in_saved_draft_and_overlap(self):
+        from datetime import datetime
+        from server.server import KST
+        at=int(datetime(2027,1,2,10,0,tzinfo=KST).timestamp())
+        self.s.save_plan('2027-01-02',[dict(title='전공',start=600,end=660,lock=True)],False)
+        self.assertEqual(self.s.plan_status(at)['planned_focus']['title'],'전공')
+        self.assertIsNone(self.s.plan_status(at+3600)['planned_focus'])
+        self.s.save_plan('2027-01-02',[dict(title='전공',start=600,end=660,lock=False)],False)
+        self.assertIsNone(self.s.plan_status(at)['planned_focus'])
+        self.s.save_block('공부','집중',at,3600,'once',lock=True)
+        self.s.save_block('기타','일반',at,3600,'once',priority=9,lock=False)
+        result=self.s.blocks(at)
+        self.assertEqual(result['active']['title'],'일반')
+        self.assertEqual([b['lock'] for b in result['active_blocks']],[False,True])
+        self.assertEqual(self.s.blocks(at+3600)['active_blocks'],[])

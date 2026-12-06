@@ -67,7 +67,7 @@ final class FocusOverlay {
         }
         UsageStatsManager usage=context.getSystemService(UsageStatsManager.class);
         if(usage==null){reset("사용 정보 서비스 없음");return false;}
-        long from=lastQuery==0?now-15000:lastQuery-3000;
+        long from=lastQuery==0?now-60*60*1000L:lastQuery-3000;
         UsageEvents events=usage.queryEvents(Math.max(0,from),now+1);
         lastQuery=now;lastQueryElapsed=elapsed;
         if(events==null){reset("앱 전환 정보 조회 실패");return false;}
@@ -80,6 +80,7 @@ final class FocusOverlay {
             int type=e.getEventType();String pkg=e.getPackageName();
             if(type==UsageEvents.Event.MOVE_TO_FOREGROUND){foreground=pkg==null?"":pkg;lastEvent=t;}
             else if(type==UsageEvents.Event.MOVE_TO_BACKGROUND&&Objects.equals(pkg,foreground)){foreground="";lastEvent=t;}
+            else if(type==UsageEvents.Event.SCREEN_NON_INTERACTIVE||type==UsageEvents.Event.KEYGUARD_SHOWN){foreground="";lastEvent=t;}
         }
         // No arbitrary age expiry during continuously successful event queries.
         // Unknown foreground, query gaps, lock, calls and permission loss remain fail-open.

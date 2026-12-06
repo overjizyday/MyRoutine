@@ -32,7 +32,7 @@ public class PlanActivity extends Activity {
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});scroll.requestApplyInsets();}
         label(root,"하루 계획",26);button(root,"뒤로").setOnClickListener(v->finish());
         summary=label(root,"오늘 / 내일 확인 대기",16);
-        label(root,"22시 이후 내일 계획 미확정 여부를 확인합니다. 일반 계획은 기록만 하며, 확정한 자유 시간은 선택형 취침 집중의 예외입니다.",15);
+        label(root,"22시 이후 내일 계획 미확정 여부를 확인합니다. 저장된 일정의 집중 옵션은 확정 여부와 관계없이 해당 시간에 적용됩니다. 기존 확정 자유 시간은 취침 집중의 예외입니다.",15);
         Switch reminder=new Switch(this);reminder.setText("22시 계획 확인 무음 알림");reminder.setChecked(focus.getBoolean("plan_reminder",false));root.addView(reminder);
         reminder.setOnCheckedChangeListener((v,x)->{focus.edit().putBoolean("plan_reminder",x).apply();if(!x)getSystemService(NotificationManager.class).cancel(95);});
         Switch night=new Switch(this);night.setText("취침 집중 23:00~06:00 (KST)");night.setChecked(focus.getBoolean("night_enabled",false));root.addView(night);

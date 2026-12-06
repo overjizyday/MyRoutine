@@ -78,14 +78,24 @@ final class FocusMonitor {
                 if(closed||!settings.getBoolean("enabled",false)||revision!=settings.getLong("revision",0)
                     ||!base.equals(config.getString("address",""))||!token.equals(config.getString("token","")))return;
                 if(response==null){clear("서버 연결 실패 · 집중 모드 해제",true);return;}
-                JSONObject block=response.optJSONObject("active");
+                JSONObject block=null;
+                JSONArray candidates=response.optJSONArray("active_blocks");
+                if(candidates!=null){
+                    for(int i=0;i<candidates.length();i++){
+                        JSONObject b=candidates.optJSONObject(i);
+                        if(eligible(b,theme)){block=b;break;}
+                    }
+                }else{
+                    JSONObject legacy=response.optJSONObject("active");
+                    if(eligible(legacy,theme))block=legacy;
+                }
                 JSONObject plan=response.optJSONObject("plan_status");
                 JSONObject night=settings.getBoolean("night_enabled",false)&&plan!=null?plan.optJSONObject("night"):null;
                 boolean isNight=night!=null;
                 JSONObject planned=plan==null?null:plan.optJSONObject("planned_focus");
                 boolean isPlanned=planned!=null&&!isNight;
                 if(isNight)block=night;else if(isPlanned)block=planned;
-                if(block==null||(!isNight&&!isPlanned&&("timetable".equals(block.optString("source"))||(!block.isNull("lock")?!block.optBoolean("lock"):!(theme.equals(block.optString("theme"))||block.optString("theme").startsWith(theme+" / ")))))){clear("선택한 테마 시간 대기 중",true);return;}
+                if(block==null){clear("현재 집중 설정이 켜진 일정 없음",true);return;}
                 long serverTime=response.optLong("server_time",0),finish=block.optLong("occurrence_end",0);
                 long remaining=finish-serverTime;
                 if(serverTime<=0||remaining<=0||remaining>86400){clear("시간 정보 오류 · 집중 모드 해제",true);return;}
@@ -99,6 +109,12 @@ final class FocusMonitor {
                 if(changed&&!isNight)announce("집중 모드 시작",title+" · 허용 앱만 사용 · 두 권한 필요");
             });
         });
+    }
+    // Explicit per-event opt-in overrides the legacy selected theme; explicit OFF stays OFF.
+    static boolean eligible(JSONObject block,String theme){
+        if(block==null||block.optBoolean("all_day")||"timetable".equals(block.optString("source")))return false;
+        if(!block.isNull("lock"))return block.optBoolean("lock");
+        String t=block.optString("theme");return theme.equals(t)||t.startsWith(theme+" / ");
     }
     void close(){
         closed=true;main.removeCallbacks(loop);worker.shutdownNow();clear("수신 서비스 중지 · 집중 모드 해제",false);
