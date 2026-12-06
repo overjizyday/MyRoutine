@@ -46,13 +46,14 @@ public class FocusActivity extends Activity {
             prefs.edit().putString("theme",value).putBoolean("enabled",true)
                 .putLong("revision",prefs.getLong("revision",0)+1).putLong("deadline",0)
                 .putLong("end_at",0).putString("status","수신 서비스의 확인 대기").apply();
-            render();
+            startReception();render();
         });
         button(root,"집중 모드 즉시 끄기").setOnClickListener(v->{
             prefs.edit().putBoolean("enabled",false).putLong("revision",prefs.getLong("revision",0)+1)
                 .putLong("deadline",0).putLong("end_at",0).putString("status","집중 모드 꺼짐").apply();
             getSystemService(NotificationManager.class).cancel(41);render();
         });
+        button(root,"수신 서비스 다시 연결").setOnClickListener(v->startReception());
         label(root,"허용 앱 (이 기기에만 저장)",20);
         apps=label(root,"",16);
         button(root,"허용 앱 선택").setOnClickListener(v->chooseApps());
@@ -61,6 +62,14 @@ public class FocusActivity extends Activity {
         button(root,"사용 정보 접근 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         button(root,"다른 앱 위에 표시 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
         label(root,"사용 정보는 전면 앱 확인에만 사용하고 저장하거나 서버에 전송하지 않습니다. 운영체제에서 오버레이를 제한할 수 있으며 앱 전환 감지 지연이 있을 수 있습니다.",15);
+    }
+    private void startReception(){
+        SharedPreferences config=getSharedPreferences("config",MODE_PRIVATE);
+        if(config.getString("address","").isEmpty()||config.getString("token","").isEmpty()){
+            Toast.makeText(this,"먼저 메인 메뉴에서 서버 연결 및 인증을 저장하세요.",Toast.LENGTH_LONG).show();return;
+        }
+        try{startForegroundService(new Intent(this,ReminderService.class));}
+        catch(RuntimeException e){Toast.makeText(this,"수신 서비스 시작 실패: "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();}
     }
     private void openSettings(Intent i){
         try{startActivity(i);}catch(ActivityNotFoundException e){Toast.makeText(this,"시스템 설정에서 MyRoutine 권한을 직접 변경하세요.",Toast.LENGTH_LONG).show();}
@@ -95,6 +104,11 @@ public class FocusActivity extends Activity {
         if(enabled&&lease>now&&end>now){long seconds=(end-now+999)/1000;
             text+="\n남은 시간 "+(seconds/60)+"분 "+(seconds%60)+"초";}
         else if(enabled&&lease!=0&&lease<=now)text="연결 확인 만료 · 집중 모드 해제";
+        long checked=prefs.getLong("last_poll_elapsed",0);
+        boolean fresh=checked>0&&now>=checked&&now-checked<30000;
+        if(enabled&&!fresh)text+="\n최근 서버 확인 없음 · 수신 서비스 다시 연결";
+        text+="\n서버 집중 판정: "+prefs.getString("poll_detail","아직 확인하지 않음");
+        if(fresh)text+="\n마지막 확인: "+((now-checked)/1000)+"초 전";
         state.setText(text);
         apps.setText("선택된 허용 앱: "+prefs.getStringSet("allowed",Collections.emptySet()).size()+"개");
         boolean usage=FocusOverlay.usageGranted(this),overlay=Settings.canDrawOverlays(this);

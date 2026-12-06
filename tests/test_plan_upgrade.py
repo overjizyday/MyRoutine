@@ -56,3 +56,13 @@ class PlanUpgradeTests(unittest.TestCase):
         self.assertEqual(result['active']['title'],'일반')
         self.assertEqual([b['lock'] for b in result['active_blocks']],[False,True])
         self.assertEqual(self.s.blocks(at+3600)['active_blocks'],[])
+    def test_focus_endpoint_state(self):
+        from datetime import datetime
+        from server.server import KST
+        at=int(datetime(2027,1,2,10,0,tzinfo=KST).timestamp())
+        self.s.save_block('공부','집중 일정',at,3600,'once',lock=True)
+        state=self.s.focus_state(at)
+        self.assertEqual(state['active_blocks'][0]['title'],'집중 일정')
+        self.assertTrue(state['active_blocks'][0]['lock'])
+        self.assertEqual(state['version'],'0.10.7')
+        self.assertEqual(self.s.focus_state(at+3600)['active_blocks'],[])

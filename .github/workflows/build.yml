@@ -68,6 +68,7 @@ jobs:
         shell: bash
         run: |
           if [ -z "$MYROUTINE_KEYSTORE_B64" ] || [ -z "$MYROUTINE_STORE_PASSWORD" ] || [ -z "$MYROUTINE_KEY_ALIAS" ] || [ -z "$MYROUTINE_KEY_PASSWORD" ]; then
+            gradle --no-daemon :app:compileDebugJavaWithJavac :app:lintDebug
             echo "::error::Persistent signing secrets are required. Run bash scripts/setup-signing.sh once. Temporary debug keys are not distributed."
             exit 1
           fi

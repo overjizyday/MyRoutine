@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.6: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.7: single-user, single receiving device, Python 3.10+."""
 import argparse, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -451,6 +451,11 @@ class Store:
                 active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
         active.sort(key=lambda b:(b['priority'],b['occurrence_start'],b['id']),reverse=True)
         return {'blocks':blocks,'active':active[0] if active else None,'active_blocks':active,'active_classes':self.active_classes(now),'plan_status':self.plan_status(now),'server_time':now}
+    def focus_state(self,now=None):
+        state=self.blocks(now)
+        plan=state['plan_status']
+        return dict(version='0.10.7',server_time=state['server_time'],active_blocks=state['active_blocks'],
+                    plan_status=dict(planned_focus=plan['planned_focus'],night=plan['night']))
     @staticmethod
     def deadline_label(days):
         return 'D-day' if days==0 else f'D-{days}' if days>0 else f'D+{-days}'
@@ -589,11 +594,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/macros': return self.respond(200,{'macros':s.macros()})
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
+                if path=='/api/focus': return self.respond(200,s.focus_state())
                 if path=='/api/blocks': return self.respond(200,s.blocks())
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.6','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.7','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=65536: return self.respond(400,{'error':'잘못된 요청 크기'})
@@ -681,7 +687,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.6 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.7 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()
