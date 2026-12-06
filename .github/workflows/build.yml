@@ -67,16 +67,16 @@ jobs:
           MYROUTINE_KEY_PASSWORD: ${{ secrets.MYROUTINE_KEY_PASSWORD }}
         shell: bash
         run: |
-          if [ -n "$MYROUTINE_KEYSTORE_B64" ]; then
-            test -n "$MYROUTINE_STORE_PASSWORD" && test -n "$MYROUTINE_KEY_ALIAS" && test -n "$MYROUTINE_KEY_PASSWORD"
-            export MYROUTINE_KEYSTORE="$RUNNER_TEMP/myroutine-signing.jks"
-            trap 'rm -f "$MYROUTINE_KEYSTORE"' EXIT
-            umask 077
-            printf '%s' "$MYROUTINE_KEYSTORE_B64" | base64 --decode > "$MYROUTINE_KEYSTORE"
-          else
-            echo "::warning::No persistent signing key; debug APK might not update an installed APK."
+          if [ -z "$MYROUTINE_KEYSTORE_B64" ] || [ -z "$MYROUTINE_STORE_PASSWORD" ] || [ -z "$MYROUTINE_KEY_ALIAS" ] || [ -z "$MYROUTINE_KEY_PASSWORD" ]; then
+            echo "::error::Persistent signing secrets are required. Run bash scripts/setup-signing.sh once. Temporary debug keys are not distributed."
+            exit 1
           fi
+          export MYROUTINE_KEYSTORE="$RUNNER_TEMP/myroutine-signing.p12"
+          trap 'rm -f "$MYROUTINE_KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$MYROUTINE_KEYSTORE_B64" | base64 --decode > "$MYROUTINE_KEYSTORE"
           gradle --no-daemon :app:assembleDebug :app:lintDebug
+          "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - name: Name APK by app version
         id: apk
         shell: bash

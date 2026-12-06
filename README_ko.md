@@ -132,3 +132,7 @@ v0.3 서버 그대로 사용 가능. 메인에서 수신 시작 후 `집중 모�
 
 ## v0.10.5
 저장된 집중 일정은 계획 확정 여부와 관계없이 해당 시간에 적용하고, 겹치는 일반 일정 때문에 집중 일정이 무시되지 않도록 수정. 기존 권한, 안전 해제 및 연결 실패 시 해제 유지.
+
+
+## v0.10.6 — APK 업데이트용 고정 서명
+기존 GitHub Actions가 임시 디버그 키를 사용한 경우 기존 APK 위에 설치할 수 없습니다. 이번부터 키가 없으면 APK 빌드를 중단합니다. 신뢰할 수 있는 개인 PC 또는 서버에 GitHub CLI(gh), Java JDK(keytool), Python 3를 설치하고 `gh auth login` 후 저장소에서 `bash scripts/setup-signing.sh`를 한 번 실행하세요. 키 및 암호는 `~/.config/myroutine-signing/`에 보관되고 GitHub Actions Secrets에 등록됩니다. 키와 암호는 공유하거나 커밋하지 말고 안전하게 별도 백업하세요. 키가 이미 등록되어 있으면 덮어쓰지 않습니다. 이전 서명을 잃어버린 설치본은 최초 전환 시 한 번 삭제 후 설치해야 할 수 있습니다. 로컬 사진과 권한은 삭제 시 유실/초기화될 수 있으니 주의하세요. 이후 같은 키로 빌드하고 versionCode를 올리면 업데이트 설치가 가능합니다. 등록 후 `gh workflow run build.yml --repo overjizyday/MyRoutine --ref main`으로 새 APK를 빌드합니다.
