@@ -17,7 +17,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private TextView status,focusStatus,deadline,date,serverDetail,agendaStatus;
-    private LinearLayout agenda;
+    private LinearLayout agenda; private Button retryPhotos;
     private LocalDate selected=LocalDate.now(DeadlineDay.KST);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private int requestId=0; private long lastLoad=0; private boolean loading=false;
@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
         RoutineUi.label(root,"하루 시간표",22);
         agenda=new LinearLayout(this);agenda.setOrientation(LinearLayout.VERTICAL);root.addView(agenda);
         RoutineUi.button(root,"새로고침").setOnClickListener(v->loadAgenda());
+        retryPhotos=RoutineUi.button(root,"기기에 남은 사진 재전송");retryPhotos.setOnClickListener(v->retryEvidence());refreshEvidenceButton();
         LinearLayout next=RoutineUi.card(root);RoutineUi.label(next,"다가오는 D-day",14);
         deadline=RoutineUi.label(next,"학사 일정을 조회하세요",21);next.setOnClickListener(v->go(DeadlineActivity.class));
         status=new TextView(this);serverDetail=new TextView(this);
@@ -96,8 +97,15 @@ public class MainActivity extends Activity {
         for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("completed")||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
     private void renderAgenda(){
-        agenda.removeAllViews();if(items.length()==0){RoutineUi.label(agenda,"등록된 일정 없음",15);return;}
-        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null)continue;LinearLayout card=RoutineUi.card(agenda);
+        agenda.removeAllViews();refreshEvidenceButton();
+        LinearLayout upcoming=new LinearLayout(this),pending=new LinearLayout(this);
+        upcoming.setOrientation(LinearLayout.VERTICAL);pending.setOrientation(LinearLayout.VERTICAL);
+        agenda.addView(upcoming);
+        long now=System.currentTimeMillis()/1000;
+        boolean today=selected.equals(LocalDate.now(DeadlineDay.KST));
+        for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null)continue;
+            boolean waiting=x.optBoolean("photo_pending")||(today&&!x.optBoolean("all_day")&&x.optLong("end")<=now);
+            LinearLayout card=RoutineUi.card(waiting?pending:upcoming);
             String theme=x.optString("theme"),group=theme.split(" / ")[0];int color=switch(group){case "공부"->0xff5884c4;case "자기관리"->0xff51a477;case "교류"->0xffcb9860;case "스포츠"->0xff9b78c2;case "행정"->0xffbf766a;default->RoutineUi.MUTED;};
             TextView tm=RoutineUi.label(card,(x.optBoolean("all_day")?"종일":clock(x.optLong("start"))+" ~ "+clock(x.optLong("end")))+"  ·  "+theme,14);tm.setTextColor(color);
             TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (휴강)":""),20);
@@ -133,6 +141,8 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        if(upcoming.getChildCount()==0)RoutineUi.label(upcoming,"앞으로 남은 일정 없음",15);
+        if(pending.getChildCount()>0){RoutineUi.label(agenda,"지난 일정 / 사진 첨부 대기",18);agenda.addView(pending);}
     }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingPhoto",pendingPhoto);state.putString("pendingKey",pendingKey);}
     private void complete(JSONObject item,String day){
@@ -158,18 +168,20 @@ public class MainActivity extends Activity {
     private void openEvidence(String key){
         if(completing||pendingKey!=null)return;
         try{pendingKey=key;pendingPhoto=EvidenceUpload.filename(prefs,key);
+            getSharedPreferences("evidence_outbox",MODE_PRIVATE).edit().putString(pendingPhoto,key).commit();
             startActivityForResult(PhotoCaptureActivity.intent(this,pendingPhoto),BLOCK_CAMERA);
         }catch(Exception e){pendingKey=null;pendingPhoto=null;agendaStatus.setText("카메라 열기 실패");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);if(request!=BLOCK_CAMERA)return;
         String name=pendingPhoto,key=pendingKey;pendingPhoto=null;pendingKey=null;
-        if(result==RESULT_OK&&name!=null&&key!=null)uploadEvidence(key,name);
+        if(result==RESULT_OK&&name!=null&&key!=null)uploadEvidence(key,name);else refreshEvidenceButton();
     }
     private void uploadEvidence(String key,String name){
         if(completing)return;
         if(!name.equals(EvidenceUpload.filename(prefs,key))){agendaStatus.setText("서버 인증이 변경됨 · 사진은 기기에 보관");return;}
         String base=prefs.getString("address",""),token=prefs.getString("token","");
+        getSharedPreferences("evidence_outbox",MODE_PRIVATE).edit().putString(name,key).commit();
         completing=true;agendaStatus.setText("사진 서버 전송 중…");
         worker.execute(()->{
             String error="";boolean ok=false,deleted=false;
@@ -177,6 +189,7 @@ public class MainActivity extends Activity {
                 java.io.File file=new java.io.File(getFilesDir(),name);
                 EvidenceUpload.upload(this,base,token,key,file);
                 ok=true;deleted=file.delete()||!file.exists();
+                if(deleted)getSharedPreferences("evidence_outbox",MODE_PRIVATE).edit().remove(name).apply();
             }catch(Exception e){error=e.getMessage();}
             boolean saved=ok,removed=deleted;String reason=error;
             runOnUiThread(()->{if(isDestroyed()||isFinishing())return;completing=false;
@@ -184,6 +197,19 @@ public class MainActivity extends Activity {
                 else{agendaStatus.setText("전송 실패 · 사진은 기기에 보관: "+reason);renderAgenda();}
             });
         });
+    }
+    private java.util.Map.Entry<String,?> pendingEvidence(){
+        for(java.util.Map.Entry<String,?> e:getSharedPreferences("evidence_outbox",MODE_PRIVATE).getAll().entrySet()){
+            if(!(e.getValue() instanceof String))continue;
+            String key=(String)e.getValue(),name=e.getKey();
+            if(name.equals(EvidenceUpload.filename(prefs,key))&&new java.io.File(getFilesDir(),name).isFile())return e;
+        }
+        return null;
+    }
+    private void refreshEvidenceButton(){if(retryPhotos!=null)retryPhotos.setVisibility(pendingEvidence()==null?View.GONE:View.VISIBLE);}
+    private void retryEvidence(){
+        java.util.Map.Entry<String,?> e=pendingEvidence();
+        if(e!=null)uploadEvidence((String)e.getValue(),e.getKey());else refreshEvidenceButton();
     }
     private void classException(JSONObject x,LocalDate day){
         String base=prefs.getString("address",""),key=prefs.getString("token","");

@@ -92,3 +92,15 @@ class PlanUpgradeTests(unittest.TestCase):
         from datetime import timedelta
         tomorrow=(datetime.fromtimestamp(now,KST).date()+timedelta(days=1)).isoformat()
         self.assertTrue(any(r['id']==bid for r in self.s.agenda(tomorrow)['items']))
+
+    def test_plan_completion_archive_survives_edit(self):
+        from datetime import datetime, timedelta
+        from server.server import KST
+        day=(datetime.now(KST).date()-timedelta(days=1)).isoformat()
+        item=dict(id='abc',title='면도',start=0,end=60,habit='shave',lock=True)
+        self.s.save_plan(day,[item],False)
+        key=self.s.agenda(day)['items'][0]['completion_key']
+        self.assertFalse(self.s.complete_occurrence(day,key)['photo_pending'])
+        self.assertEqual(self.s.agenda(day)['items'],[])
+        self.s.save_plan(day,[],False)
+        self.assertEqual(self.s.review(day)['items'][0]['title'],'면도')

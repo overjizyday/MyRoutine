@@ -266,7 +266,7 @@ class Store:
                 if lo<=due<hi: add('reminder',item['id'],item['title'],'기존 알림',due,due)
         for i,p in enumerate(self.plan(day)['items']):
             if p['kind']!='free':
-                add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',lo+p['start']*60,lo+p['end']*60,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False))
+                add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',lo+p['start']*60,lo+p['end']*60,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False),habit=p.get('habit',''))
         # Completion is per occurrence, not per repeating schedule. Plan IDs are stable across time edits.
         with self.db() as db:
             records={r['key']:dict(r) for r in db.execute('SELECT key,completed_at,requires_photo,photo_sha256 FROM occurrence_completions')}
@@ -398,10 +398,14 @@ class Store:
         d=self.plan_date(day); settings=self.setting('habits',{})
         with self.db() as db:
             rows=db.execute('SELECT day,items FROM daily_plans WHERE day<? ORDER BY day',(day,)).fetchall()
+            archived=db.execute('SELECT day,snapshot FROM occurrence_completions WHERE day<?',(day,)).fetchall()
         done={k:set() for k in self.HABITS}
         for row in rows:
             for i in json.loads(row['items']):
                 if i.get('habit') in done and i.get('completed') is True: done[i['habit']].add(date.fromisoformat(row['day']))
+        for row in archived:
+            habit=json.loads(row['snapshot']).get('habit')
+            if habit in done: done[habit].add(date.fromisoformat(row['day']))
         result=[]
         for k,(title,soft,hard) in self.HABITS.items():
             v=settings.get(k,{}); enabled=v.get('enabled',False); since=date.fromisoformat(v.get('since',day))
@@ -482,7 +486,12 @@ class Store:
         self.plan_date(day)
         with self.db() as db: row=db.execute('SELECT * FROM daily_plans WHERE day=?',(day,)).fetchone()
         items=json.loads(row['items']) if row else []
-        for index,i in enumerate(items): i.setdefault('id',hashlib.sha256((day+':'+str(index)).encode()).hexdigest()[:32])
+        lo=int(datetime.combine(self.plan_date(day),datetime.min.time(),KST).timestamp())
+        with self.db() as db:
+            done={r['key'] for r in db.execute('SELECT key FROM occurrence_completions WHERE day=?',(day,))}
+        for index,i in enumerate(items):
+            i.setdefault('id',hashlib.sha256((day+':'+str(index)).encode()).hexdigest()[:32])
+            if 'plan:'+i['id']+':'+str(lo) in done: i['completed']=True
         coverage,gaps=self.plan_coverage(day,items)
         return {'day':day,'items':items,'confirmed':bool(row['confirmed']) if row else False,'updated':row['updated'] if row else 0,'coverage':coverage,'gaps':gaps,'exception':self.setting('plan_exception:'+day,'')}
     def plan_status(self,now=None):
