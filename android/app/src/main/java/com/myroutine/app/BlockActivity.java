@@ -16,13 +16,13 @@ import java.util.concurrent.*;
 public class BlockActivity extends Activity {
     private static final ZoneId KST=ZoneId.of("Asia/Seoul");
     private static final DateTimeFormatter FMT=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-    private static final String[] REPEATS={"once","daily","weekly","weekdays"};
-    private static final String[] LABELS={"한 번","매일","매주","평일"};
+    private static final String[] REPEATS={"once","daily","weekly","weekdays","yearly"};
+    private static final String[] LABELS={"한 번","매일","매주","평일","매년 (종일)"};
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private SharedPreferences config;
     private EditText title,priority;
     private ThemePicker themePicker; private Button endButton; private int length=60;
-    private Spinner repeat;
+    private Spinner repeat; private Switch allDay,lock,photo;private EditText days;
     private Button date,time,save,reset,refresh;
     private TextView status,current;
     private LinearLayout list;
@@ -55,6 +55,12 @@ public class BlockActivity extends Activity {
             start=LocalDateTime.of(start.toLocalDate(),LocalTime.of(h,m));showTime();
         },start.getHour(),start.getMinute(),true).show());
         endButton=button(root,"종료 시각");endButton.setOnClickListener(v->{LocalTime end=start.plusMinutes(length).toLocalTime();new TimePickerDialog(this,(d,h,m)->{int diff=h*60+m-start.getHour()*60-start.getMinute();length=diff<=0?diff+1440:diff;showTime();},end.getHour(),end.getMinute(),true).show();});
+        allDay=new Switch(this);allDay.setText("종일 일정");root.addView(allDay);
+        days=field(root,"기간(일)",3,true);days.setText("1");
+        lock=new Switch(this);lock.setText("일정 중 집중 모드");root.addView(lock);
+        photo=new Switch(this);photo.setText("사진 첨부 권장");root.addView(photo);
+        themePicker.onChange(()->{if(editing==null){JSONObject o=themePicker.options();lock.setChecked(o.optBoolean("lock"));photo.setChecked(o.optBoolean("photo"));}});
+        allDay.setOnCheckedChangeListener((v,x)->{visibility();if(repeat!=null)repeat.setSelection(0);});
         Button advanced=button(root,"고급 설정");priority=field(root,"겹칠 때 우선순위 (0~9)",1,true);priority.setVisibility(android.view.View.GONE);advanced.setOnClickListener(v->priority.setVisibility(priority.getVisibility()==android.view.View.GONE?android.view.View.VISIBLE:android.view.View.GONE));
         repeat=new Spinner(this);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,LABELS);
@@ -72,14 +78,15 @@ public class BlockActivity extends Activity {
         e.setInputType(number?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT);
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});RoutineUi.field(e);RoutineUi.append(parent,e,4,6);return e;
     }
+    private void visibility(){boolean a=allDay.isChecked();int v=a?android.view.View.GONE:android.view.View.VISIBLE;time.setVisibility(v);endButton.setVisibility(v);lock.setVisibility(v);photo.setVisibility(v);days.setVisibility(a?android.view.View.VISIBLE:android.view.View.GONE);}
     private void showTime(){date.setText("시작 날짜: "+start.toLocalDate());time.setText("시작 시각: "+start.toLocalTime());endButton.setText("종료 시각: "+start.plusMinutes(length).toLocalTime()+(start.plusMinutes(length).toLocalDate().isAfter(start.toLocalDate())?" (다음 날)":""));}
     private void reset(){
-        editing=null;themePicker.recent(config.getString("lastTheme",""));title.setText("");length=60;priority.setText("0");repeat.setSelection(0);
+        editing=null;allDay.setChecked(false);days.setText("1");visibility();themePicker.recent(config.getString("lastTheme",""));title.setText("");length=60;priority.setText("0");repeat.setSelection(0);
         start=LocalDateTime.now(KST).withSecond(0).withNano(0);String day=getIntent().getStringExtra("day");if(day!=null){try{start=LocalDateTime.of(LocalDate.parse(day),LocalTime.of(9,0));}catch(Exception ignored){}}showTime();save.setText("일정 저장");
     }
     private void edit(JSONObject b){
-        if(busy)return;editing=b.optString("id");themePicker.select(b.optString("theme"));title.setText(b.optString("title"));
-        length=b.optInt("duration")/60;priority.setText(String.valueOf(b.optInt("priority")));
+        if(busy)return;editing=b.optString("id");themePicker.select(b.optString("theme"));title.setText(b.optString("title"));allDay.setChecked(b.optBoolean("all_day"));days.setText(String.valueOf(Math.max(1,b.optInt("duration")/86400)));lock.setChecked(b.isNull("lock")?themePicker.options().optBoolean("lock"):b.optBoolean("lock"));photo.setChecked(b.optBoolean("photo"));visibility();
+        length=allDay.isChecked()?60:b.optInt("duration")/60;priority.setText(String.valueOf(b.optInt("priority")));
         start=LocalDateTime.ofInstant(Instant.ofEpochSecond(b.optLong("start_at")),KST);showTime();
         for(int i=0;i<REPEATS.length;i++)if(REPEATS[i].equals(b.optString("repeat")))repeat.setSelection(i);
         save.setText("수정 저장");status.setText("상단 입력란에서 수정하세요.");
@@ -90,8 +97,12 @@ public class BlockActivity extends Activity {
             if(t.isEmpty()||n.isEmpty())throw new IllegalArgumentException("테마와 제목을 입력하세요.");
             int p=Integer.parseInt(priority.getText().toString());
             if(length<1||length>1440||p<0||p>9)throw new IllegalArgumentException("길이 또는 우선순위 범위를 확인하세요.");
-            JSONObject data=new JSONObject().put("theme",t).put("title",n).put("start_at",start.atZone(KST).toEpochSecond())
-                .put("duration",length*60).put("repeat",REPEATS[repeat.getSelectedItemPosition()]).put("priority",p);
+            boolean whole=allDay.isChecked();int count=whole?Integer.parseInt(days.getText().toString()):1;
+            String mode=REPEATS[repeat.getSelectedItemPosition()];
+            if(count<1||count>366||(whole&&!mode.equals("once")&&!mode.equals("yearly"))||(!whole&&mode.equals("yearly")))throw new IllegalArgumentException("종일 기간 또는 반복 확인");
+            long begin=(whole?start.toLocalDate().atStartOfDay():start).atZone(KST).toEpochSecond();
+            JSONObject data=new JSONObject().put("theme",t).put("title",n).put("start_at",begin)
+                .put("duration",whole?count*86400:length*60).put("repeat",mode).put("priority",p).put("all_day",whole).put("lock",!whole&&lock.isChecked()).put("photo",!whole&&photo.isChecked());
             if(editing!=null)data.put("id",editing);
             config.edit().putString("lastTheme",t).apply();request("/api/blocks",data,"저장 완료",true);
         }catch(Exception e){status.setText("입력 확인: "+e.getMessage());}
@@ -128,7 +139,7 @@ public class BlockActivity extends Activity {
             if(b.optString("id").equals(getIntent().getStringExtra("editId"))){getIntent().removeExtra("editId");edit(b);}
             LinearLayout card=RoutineUi.card(list);label(card,b.optString("theme")+" · "+b.optString("title"),18);
             String mode=b.optString("repeat");for(int j=0;j<REPEATS.length;j++)if(REPEATS[j].equals(mode)){mode=LABELS[j];break;}
-            long begin=b.optLong("start_at");label(card,format(begin)+" ~ "+format(begin+b.optInt("duration"))+" · "+mode+" · 우선순위 "+b.optInt("priority"),14);
+            long begin=b.optLong("start_at");label(card,(b.optBoolean("all_day")?Instant.ofEpochSecond(begin).atZone(KST).toLocalDate()+" · 종일 "+b.optInt("duration")/86400+"일":format(begin)+" ~ "+format(begin+b.optInt("duration")))+" · "+mode+" · 우선순위 "+b.optInt("priority"),14);
             button(card,"수정").setOnClickListener(v->edit(b));
             button(card,"삭제").setOnClickListener(v->{if(busy)return;new AlertDialog.Builder(this).setMessage("이 시간 블록을 삭제할까요?")
                 .setNegativeButton("아니오",null).setPositiveButton("삭제",(d,w)->{

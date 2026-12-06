@@ -52,6 +52,9 @@ class Store:
             for name in ('professor','location','memo'):
                 if name not in columns:
                     db.execute("ALTER TABLE timetable ADD COLUMN "+name+" TEXT NOT NULL DEFAULT ''")
+            block_columns={r['name'] for r in db.execute('PRAGMA table_info(time_blocks)')}
+            for name,decl in [('lock','INTEGER'),('photo','INTEGER NOT NULL DEFAULT 0'),('all_day','INTEGER NOT NULL DEFAULT 0')]:
+                if name not in block_columns: db.execute('ALTER TABLE time_blocks ADD COLUMN '+name+' '+decl)
             db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
     @contextmanager
     def db(self):
@@ -68,20 +71,28 @@ class Store:
         sid=uuid.uuid4().hex
         with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
         return sid
-    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None):
+    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False):
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
         if type(start_at) is not int or not 0<=start_at<=4102444800: raise ValueError('잘못된 시작 시간')
-        if type(duration) is not int or not 60<=duration<=86400: raise ValueError('시간 길이는 1~1440분')
-        if repeat not in ('once','daily','weekly','weekdays'): raise ValueError('잘못된 반복')
+        if type(all_day) is not bool or (lock is not None and type(lock) is not bool) or (photo is not None and type(photo) is not bool): raise ValueError('일정 옵션 확인')
+        if all_day:
+            if type(duration) is not int or not 86400<=duration<=366*86400 or duration%86400 or datetime.fromtimestamp(start_at,KST).hour or datetime.fromtimestamp(start_at,KST).minute or datetime.fromtimestamp(start_at,KST).second or repeat not in ('once','yearly'): raise ValueError('종일 일정 날짜 및 반복 확인')
+            lock=False; photo=False
+        else:
+            if type(duration) is not int or not 60<=duration<=86400: raise ValueError('시간 길이는 1~1440분')
+            if repeat not in ('once','daily','weekly','weekdays'): raise ValueError('잘못된 반복')
+            defaults=self.theme_options(theme)
+            if lock is None: lock=defaults.get('lock')
+            if photo is None: photo=defaults.get('photo',False)
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if block_id is not None and not isinstance(block_id,str): raise ValueError('id 필요')
         with self.db() as db:
             if block_id is None:
                 block_id=uuid.uuid4().hex
-                db.execute('INSERT INTO time_blocks VALUES(?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority))
+                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day) VALUES(?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day)))
             else:
-                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,block_id)).rowcount
+                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),block_id)).rowcount
                 if not changed: return None
                 db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
         return block_id
@@ -206,6 +217,7 @@ class Store:
             else: db.execute('DELETE FROM class_exceptions WHERE class_id=? AND day=?',(cid,day))
     @staticmethod
     def block_starts(b, lo, hi):
+        if b['all_day']: return
         start=b['start_at']; repeat=b['repeat']
         if repeat=='once':
             if lo<=start<hi: yield start
@@ -223,8 +235,20 @@ class Store:
             rows.append(dict(source=source,id=id,title=title,theme=theme,start=start,end=end,**extra))
         with self.db() as db:
             for b in db.execute('SELECT * FROM time_blocks'):
+                if b['all_day']:
+                    first=datetime.fromtimestamp(b['start_at'],KST).date()
+                    begins=[first]
+                    if b['repeat']=='yearly':
+                        begins=[]
+                        for y in (d.year-1,d.year):
+                            if y<first.year: continue
+                            try: begins.append(first.replace(year=y))
+                            except ValueError: pass
+                    if any(begin<=d<begin+timedelta(days=b['duration']//86400) for begin in begins):
+                        add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False)
+                    continue
                 for start in self.block_starts(b,lo-b['duration']+1,hi):
-                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'])
+                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'],lock=None if b['lock'] is None else bool(b['lock']),photo=bool(b['photo']))
             for c in db.execute('SELECT * FROM timetable'):
                 if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
                     skipped=bool(db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone())
@@ -420,6 +444,8 @@ class Store:
             blocks=[dict(r) for r in db.execute('SELECT * FROM time_blocks ORDER BY start_at,id')]
         active=[]
         for b in blocks:
+            b['lock']=None if b['lock'] is None else bool(b['lock']); b['photo']=bool(b['photo']); b['all_day']=bool(b['all_day'])
+            if b['all_day']: continue
             start=self.occurrence(b,now)
             if start is not None:
                 active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
@@ -604,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok=s.delete_class(data['id'])
                     return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/blocks':
-                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'))
+                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'),data.get('lock'),data.get('photo'),data.get('all_day',False))
                     return self.respond(200 if data.get('id') else 201,{'id':bid}) if bid else self.respond(404,{'error':'없는 시간 블록'})
                 if path=='/api/blocks/delete':
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')

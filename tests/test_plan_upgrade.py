@@ -33,3 +33,11 @@ class PlanUpgradeTests(unittest.TestCase):
         result=self.s.draft_suggestions('2027-01-02')
         self.assertTrue(result['items'])
         self.assertEqual(self.s.plan('2027-01-02')['items'],[])
+    def test_all_day_block(self):
+        from datetime import datetime
+        from server.server import KST
+        at=int(datetime(2027,1,2,tzinfo=KST).timestamp())
+        self.s.save_block('기타','생일',at,86400,'yearly',all_day=True)
+        self.assertTrue(self.s.agenda('2028-01-02')['items'][0]['all_day'])
+        self.assertEqual(self.s.plan('2028-01-02')['coverage'],0)
+        self.assertIsNone(self.s.blocks(at)['active'])
