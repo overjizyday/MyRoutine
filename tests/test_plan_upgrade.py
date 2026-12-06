@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from server.server import Store
+from server.server import Store, VERSION
 
 class PlanUpgradeTests(unittest.TestCase):
     def setUp(self):
@@ -64,7 +64,7 @@ class PlanUpgradeTests(unittest.TestCase):
         state=self.s.focus_state(at)
         self.assertEqual(state['active_blocks'][0]['title'],'집중 일정')
         self.assertTrue(state['active_blocks'][0]['lock'])
-        self.assertEqual(state['version'],'0.10.12')
+        self.assertEqual(state['version'],VERSION)
         self.assertEqual(self.s.focus_state(at+3600)['active_blocks'],[])
 
     def test_completion_photo_and_repeat(self):
@@ -192,3 +192,8 @@ class PlanUpgradeTests(unittest.TestCase):
         with self.assertRaises(ValueError): c.merge_branch(self.s,branch['id'])
         with self.assertRaises(ValueError): c.calendar_range(self.s,'main','2027-01-01',43)
         self.assertEqual(sum(x['count'] for x in c.calendar_range(self.s,'main','2027-01-01',7)['days']),0)
+
+    def test_release_version_matches_android(self):
+        import re
+        gradle=(Path(__file__).resolve().parents[1]/'android/app/build.gradle').read_text()
+        self.assertEqual(re.search(r"versionName\s+'([^']+)'",gradle).group(1),VERSION)
