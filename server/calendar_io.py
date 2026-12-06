@@ -181,6 +181,7 @@ def import_calendar(store,fmt,content,branch_id=None):
                 if not branch:raise ValueError('없는 가져오기 브랜치')
                 if branch['state']=='merged':return json.loads(branch['merge_result'])
                 if branch['state']!='pending':raise ValueError('병합할 수 없는 브랜치')
+                if dst.execute('SELECT 1 FROM calendar_sets WHERE branch_id=? AND enabled=1',(branch_id,)).fetchone():raise ValueError('활성 일정 세트를 먼저 끄세요')
             counts=dict(blocks=0,plans=0,classes=0,duplicates=0)
             inserted_classes=set()
             for table,mapping,label in [('time_blocks',block_ids,'blocks'),('timetable',class_ids,'classes')]:
@@ -240,8 +241,8 @@ def stage_calendar(store,fmt,content,name):
 
 def branches(store):
     with store.db() as db:
-        rows=db.execute('SELECT id,name,created,state,summary,merged_at,merge_result FROM calendar_branches ORDER BY created DESC,id').fetchall()
-    return dict(branches=[dict(id=r['id'],name=r['name'],created=r['created'],state=r['state'],merged_at=r['merged_at'],
+        rows=db.execute("SELECT b.id,b.name,b.created,b.state,b.summary,b.merged_at,b.merge_result,COALESCE(s.enabled,0) AS enabled,COALESCE(s.first_day,'') AS set_first,COALESCE(s.last_day,'') AS set_last FROM calendar_branches b LEFT JOIN calendar_sets s ON b.id=s.branch_id ORDER BY b.created DESC,b.id").fetchall()
+    return dict(branches=[dict(id=r['id'],name=r['name'],created=r['created'],state=r['state'],merged_at=r['merged_at'],enabled=bool(r['enabled']),set_first=r['set_first'],set_last=r['set_last'],
         **json.loads(r['summary']),merge_result=json.loads(r['merge_result']) if r['merge_result'] else None) for r in rows])
 
 def branch_row(store,bid):
@@ -260,6 +261,8 @@ def discard_branch(store,bid):
     branch_row(store,bid)
     with store.db() as db:
         # Removing a staged/merged snapshot never deletes anything from main.
+        db.execute('DELETE FROM calendar_sets WHERE branch_id=?',(bid,))
+        db.execute("DELETE FROM deliveries WHERE ack IS NULL AND schedule_id LIKE ?",('set:'+bid+':%',))
         db.execute('DELETE FROM calendar_branches WHERE id=?',(bid,))
     return dict(ok=True)
 
@@ -275,7 +278,7 @@ def calendar_range(store,bid,start,days):
             items=[]
             for x in rows[:60]:
                 # Compact data for month/week rendering; don't return photo bytes.
-                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday') if k in x}
+                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id') if k in x}
                 row['conflict']=x['id'] in conflicts.get(x['source'],set()) or (x['source']=='plan' and day in conflicts.get('plan_days',set()))
                 items.append(row)
             result.append(dict(day=day,items=items,count=len(rows)))
@@ -342,6 +345,7 @@ def reset_main(store,branch,confirm,digest=None):
             summary=dict(**counts,skipped=0,warnings=[],first_day=min(dates),format='json')
             db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',
                        (backup,name,now,content,json.dumps(summary,ensure_ascii=False)))
+        db.execute('UPDATE calendar_sets SET enabled=0')
         db.execute('DELETE FROM class_exceptions')
         db.execute('DELETE FROM timetable')
         db.execute('DELETE FROM time_blocks')
@@ -355,3 +359,88 @@ def reset_main(store,branch,confirm,digest=None):
         reopened=db.execute("UPDATE calendar_branches SET state='pending',merged_at=NULL,merge_result=NULL WHERE state='merged'").rowcount
     return dict(ok=True,backup_id=backup,**counts,legacy_reminders=legacy,legacy_deadlines=unmigrated,
                 pending_deliveries=deliveries,reopened_branches=reopened)
+
+
+def configure_set(store,bid,enabled,first_day='',last_day=''):
+    branch_row(store,bid)
+    if type(enabled) is not bool or not isinstance(first_day,str) or not isinstance(last_day,str):raise ValueError('활성화 및 적용 기간 확인')
+    if first_day:store.plan_date(first_day)
+    if last_day:store.plan_date(last_day)
+    if first_day and last_day and first_day>last_day:raise ValueError('적용 종료일 확인')
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row=db.execute('SELECT state FROM calendar_branches WHERE id=?',(bid,)).fetchone()
+        if not row or row['state']!='pending':raise ValueError('병합되지 않은 브랜치만 일정 세트로 적용 가능')
+        db.execute('INSERT OR REPLACE INTO calendar_sets VALUES(?,?,?,?)',(bid,int(enabled),first_day,last_day))
+        db.execute("DELETE FROM deliveries WHERE ack IS NULL AND schedule_id LIKE ?",('set:'+bid+':%',))
+    return dict(ok=True,id=bid,enabled=enabled,set_first=first_day,set_last=last_day)
+
+def active_sets(store,day):
+    with store.db() as db:
+        rows=db.execute("""SELECT b.id,b.name,b.content,s.first_day,s.last_day FROM calendar_sets s JOIN calendar_branches b ON b.id=s.branch_id
+          WHERE b.state='pending' AND s.enabled=1 AND (s.first_day='' OR s.first_day<=?) AND (s.last_day='' OR s.last_day>=?) ORDER BY b.created,b.id""",(day,day)).fetchall()
+    return [(dict(r),json.loads(r['content'])) for r in rows]
+
+def set_uid(bid,source,original):
+    return hashlib.sha256((bid+':'+source+':'+original).encode()).hexdigest()[:32]
+
+def all_day_starts(b,year):
+    first=datetime.fromtimestamp(b['start_at'],KST).date()
+    if b['repeat']=='lunar_yearly':return lunar_occurrences(first,b['lunar_month'],b['lunar_day'],b['lunar_leap'],year-2,year)
+    if b['repeat']!='yearly':return [first]
+    out=[]
+    for y in (year-1,year):
+        if y>=first.year:
+            try:out.append(first.replace(year=y))
+            except ValueError:pass
+    return out
+
+def set_rows(store,day,base_rows=()):
+    d=store.plan_date(day);lo=midnight(d);hi=lo+86400
+    enabled=active_sets(store,day)
+    if not enabled:return []
+    # Main stays authoritative for identical IDs; exact duplicate occurrences are also suppressed.
+    with store.db() as db:
+        base_ids={'block':{r[0] for r in db.execute('SELECT id FROM time_blocks')},'class':{r[0] for r in db.execute('SELECT id FROM timetable')}}
+        p=db.execute('SELECT items FROM daily_plans WHERE day=?',(day,)).fetchone()
+        base_ids['plan']={i.get('id') for i in json.loads(p[0])} if p else set()
+    signatures={(x['title'],x['start'],x['end'],bool(x.get('all_day'))) for x in base_rows}
+    seen=set();rows=[]
+    for meta,data in enabled:
+        bid=meta['id'];lower=midnight(date.fromisoformat(meta['first_day'])) if meta['first_day'] else 0
+        upper=midnight(date.fromisoformat(meta['last_day'])+timedelta(days=1)) if meta['last_day'] else 2**63-1
+        def add(source,original,title,theme,start,end,**extra):
+            if original in base_ids.get(source,set()) or (source,original,start) in seen:return
+            if not extra.get('all_day') and (start<lower or start>=upper):return
+            if not extra.get('all_day'):end=min(end,upper)
+            signature=(title,start,end,bool(extra.get('all_day')))
+            if signature in signatures:return
+            seen.add((source,original,start));signatures.add(signature)
+            rows.append(dict(source=source,id=set_uid(bid,source,original),title=title,theme=theme,start=start,end=end,set_id=bid,set_name=meta['name'],**extra))
+        for b in data['blocks']:
+            if b['all_day']:
+                if any(x<=d<x+timedelta(days=b['duration']//86400) for x in all_day_starts(b,d.year)):
+                    add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=b['dday'])
+            else:
+                for start in store.block_starts(b,lo-b['duration']+1,hi):
+                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'],lock=b['lock'],photo=b['photo'])
+        exceptions={(x['id'],x['day']) for x in data['class_exceptions']}
+        for c in data['classes']:
+            if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
+                add('class',c['id'],c['title'],'공부 / 수업',lo+c['start_min']*60,lo+c['end_min']*60,professor=c['professor'],location=c['location'],memo=c['memo'],skipped=(c['id'],day) in exceptions)
+        for p in data['plans']:
+            if p['day']!=day:continue
+            for i in p['items']:
+                if i['kind']=='free':continue
+                add('plan',i['id'],i['title'],i.get('theme') or '하루 계획',lo+i['start']*60,lo+i['end']*60,all_day=i['kind']=='all_day',lock=i.get('lock',False),photo=i.get('photo',False),completed=i.get('completed',False),habit=i.get('habit',''))
+    return rows
+
+def set_dday_blocks(store,day):
+    with store.db() as db:seen={r[0] for r in db.execute('SELECT id FROM time_blocks')}
+    result=[]
+    for meta,data in active_sets(store,day):
+        for b in data['blocks']:
+            if not b['all_day'] or not b['dday'] or b['id'] in seen:continue
+            seen.add(b['id'])
+            result.append(dict(b,id=set_uid(meta['id'],'block',b['id']),set_first=meta['first_day'],set_last=meta['last_day']))
+    return result

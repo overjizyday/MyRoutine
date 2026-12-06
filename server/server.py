@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.16: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.17: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.10.16'
+VERSION = '0.10.17'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -74,6 +74,7 @@ class Store:
                 if name not in block_columns: db.execute('ALTER TABLE time_blocks ADD COLUMN '+name+' '+decl)
             db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
             db.execute('CREATE TABLE IF NOT EXISTS migrated_deadlines(id TEXT PRIMARY KEY, block_id TEXT NOT NULL)')
+            db.execute("CREATE TABLE IF NOT EXISTS calendar_sets(branch_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, first_day TEXT NOT NULL DEFAULT '', last_day TEXT NOT NULL DEFAULT '')")
             # One-way, idempotent migration; keep original rows, notes, offsets and completed history.
             legacy=db.execute('SELECT * FROM deadlines WHERE done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)').fetchall()
             for old in legacy:
@@ -314,6 +315,7 @@ class Store:
         for i,p in enumerate(self.plan(day)['items']):
             if p['kind']!='free':
                 add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',lo+p['start']*60,lo+p['end']*60,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False),habit=p.get('habit',''))
+        rows.extend(calendar_io.set_rows(self,day,rows))
         # Completion is per occurrence, not per repeating schedule. Plan IDs are stable across time edits.
         with self.db() as db:
             records={r['key']:dict(r) for r in db.execute('SELECT key,completed_at,requires_photo,photo_sha256 FROM occurrence_completions')}
@@ -470,6 +472,8 @@ class Store:
                 for start in self.block_starts(b,lo-b['duration']+1,hi): spans.append((max(0,(start-lo)//60),min(1440,(start+b['duration']-lo)//60)))
             for c in db.execute('SELECT * FROM timetable'):
                 if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()) and not db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone(): spans.append((c['start_min'],c['end_min']))
+        for r in calendar_io.set_rows(self,day):
+            if not r.get('all_day') and not r.get('skipped'):spans.append((max(0,(r['start']-lo)//60),min(1440,(r['end']-lo)//60)))
         covered=set()
         for a,b in spans: covered.update(range(max(0,a),min(1440,b)))
         gaps=[]; start=None
@@ -587,6 +591,7 @@ class Store:
         result=[]
         with self.db() as db:
             blocks=db.execute('SELECT * FROM time_blocks WHERE all_day=1 AND dday=1').fetchall()
+        blocks=[dict(b) for b in blocks]+calendar_io.set_dday_blocks(self,today.isoformat())
         for b in blocks:
             first=datetime.fromtimestamp(b['start_at'],KST).date()
             length=timedelta(days=b['duration']//86400)
@@ -598,7 +603,7 @@ class Store:
                 for year in range(max(first.year,today.year-1),max(first.year,today.year)+9):
                     try: starts.append(first.replace(year=year))
                     except ValueError: pass
-            possible=[d for d in starts if d+length>today]
+            possible=[d for d in starts if d+length>today and (not b.get('set_first') or d.isoformat()>=b['set_first']) and (not b.get('set_last') or d.isoformat()<=b['set_last'])]
             if not possible: continue
             start=min(possible); end=start+length-timedelta(days=1)
             days=(start-today).days
@@ -623,6 +628,10 @@ class Store:
         with self.db() as db:
             done={r['key'] for r in db.execute("SELECT key FROM occurrence_completions WHERE key LIKE 'block:%'")}
         active=[b for b in state['active_blocks'] if 'block:'+b['id']+':'+str(b['occurrence_start']) not in done]
+        at=state['server_time']; day=datetime.fromtimestamp(at,KST).date().isoformat()
+        for r in self.agenda(day)['items']:
+            if r.get('set_id') and r['source']!='class' and not r.get('completed') and not r.get('all_day') and not r.get('skipped') and r['start']<=at<r['end']:
+                active.append(dict(r,occurrence_start=r['start'],occurrence_end=r['end']))
         return dict(version=VERSION,server_time=state['server_time'],active_blocks=active,
                     plan_status=dict(planned_focus=plan['planned_focus'],night=plan['night']))
     @staticmethod
@@ -678,6 +687,13 @@ class Store:
         return {'deadlines':rows,'server_time':now}
     def tick(self, now=None):
         now=int(time.time()) if now is None else now
+        days={datetime.fromtimestamp(x,KST).date().isoformat() for x in (now,now-EXPIRY)}
+        set_events={}
+        for day in days:
+            for r in self.agenda(day)['items']:
+                if r.get('set_id') and not r.get('all_day') and not r.get('skipped') and not r.get('completed') and now-EXPIRY<=r['start']<=now:
+                    sid='set:'+r['set_id']+':'+r['source']+':'+r['id']
+                    set_events[(sid,r['start'])]=r
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             for s in db.execute('SELECT * FROM schedules WHERE active=1 AND next_at<=?',(now,)).fetchall():
@@ -713,6 +729,14 @@ class Store:
                     if c['first_date']<=ds<=c['last_date'] and c['days']&(1<<day.weekday()) and now-EXPIRY<=due<=now and not db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],ds)).fetchone():
                         sid='class:'+c['id']; eid=hashlib.sha256(f"{sid}:{due}".encode()).hexdigest()
                         db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,sid,c['title'],'수업 시작 · '+c['location'],due))
+            today=datetime.fromtimestamp(now,KST).date().isoformat()
+            enabled={r['branch_id'] for r in db.execute("SELECT branch_id FROM calendar_sets WHERE enabled=1 AND (first_day='' OR first_day<=?) AND (last_day='' OR last_day>=?)",(today,today))}
+            for (sid,due),r in set_events.items():
+                if r['set_id'] not in enabled:continue
+                eid=hashlib.sha256(f"{sid}:{due}".encode()).hexdigest()
+                db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,sid,r['title'],r['theme']+' · '+r['set_name']+' · 일정 시작',due))
+            for delivery in db.execute("SELECT id,schedule_id FROM deliveries WHERE ack IS NULL AND schedule_id LIKE 'set:%'").fetchall():
+                if delivery['schedule_id'].split(':')[1] not in enabled:db.execute('DELETE FROM deliveries WHERE id=?',(delivery['id'],))
             db.execute('DELETE FROM deliveries WHERE due<?',(now-7*86400,))
     def pending(self, now=None):
         now=int(time.time()) if now is None else now
@@ -787,6 +811,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json')))
                 if path=='/api/calendar/import': return self.respond(201,calendar_io.stage_calendar(s,data.get('format'),data.get('content'),data.get('name','가져온 일정')))
                 if path=='/api/calendar/range': return self.respond(200,calendar_io.calendar_range(s,data.get('branch','main'),data.get('start'),data.get('days')))
+                if path=='/api/calendar/set': return self.respond(200,calendar_io.configure_set(s,data.get('id'),data.get('enabled'),data.get('first_day',''),data.get('last_day','')))
                 if path=='/api/calendar/merge': return self.respond(200,calendar_io.merge_branch(s,data.get('id')))
                 if path=='/api/calendar/discard': return self.respond(200,calendar_io.discard_branch(s,data.get('id')))
                 if path=='/api/calendar/reset/prepare':

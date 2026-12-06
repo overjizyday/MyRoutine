@@ -260,3 +260,33 @@ class PlanUpgradeTests(unittest.TestCase):
         result=c.reset_main(self.s,'main','Main 초기화',fresh['digest'])
         self.assertEqual(c.branch_row(self.s,result['backup_id'])['content'],fresh['content'])
         self.assertEqual(self.s.blocks()['blocks'],[])
+
+    def test_schedule_set_window_toggle_and_completion(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2025,1,2,10,tzinfo=KST).timestamp())
+        src=Store(Path(self.tmp.name)/'set')
+        src.save_block('공부','시험 공부',at,3600,'daily',lock=True)
+        src.save_block('기타','시험',at-36000,86400,'once',all_day=True,dday=True)
+        src.save_plan('2025-01-02',[dict(title='복습',start=720,end=780,lock=True)],False)
+        branch=c.stage_calendar(self.s,'json',c.export_calendar(src,'json')['content'],'시험')
+        self.assertEqual(self.s.agenda('2025-01-02')['items'],[])
+        c.configure_set(self.s,branch['id'],True,'2025-01-02','2025-01-03')
+        self.assertEqual(len(self.s.agenda('2025-01-02')['items']),3)
+        self.assertEqual(self.s.agenda('2025-01-04')['items'],[])
+        self.assertEqual(self.s.focus_state(at+10)['active_blocks'][0]['title'],'시험 공부')
+        self.assertEqual(self.s.dday_items(at)['items'][0]['title'],'시험')
+        self.assertTrue(any(r['title']=='시험 공부' for r in self.s.pending(at)))
+        key=self.s.current_schedule(at+10)['active']['completion_key']
+        self.s.complete_occurrence('2025-01-02',key)
+        self.assertEqual(self.s.focus_state(at+10)['active_blocks'],[])
+        c.configure_set(self.s,branch['id'],False,'2025-01-02','2025-01-03')
+        self.assertEqual(self.s.agenda('2025-01-03')['items'],[])
+        self.assertEqual(self.s.pending(at),[])
+        c.configure_set(self.s,branch['id'],True,'2025-01-02','2025-01-03')
+        self.assertEqual(self.s.focus_state(at+10)['active_blocks'],[])
+        self.assertEqual(self.s.review('2025-01-02')['items'][0]['title'],'시험 공부')
+        with self.assertRaises(ValueError):c.merge_branch(self.s,branch['id'])
+        c.discard_branch(self.s,branch['id'])
+        self.assertEqual(self.s.agenda('2025-01-03')['items'],[])
