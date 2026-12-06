@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.9: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.10: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -58,9 +58,25 @@ class Store:
                 if name not in columns:
                     db.execute("ALTER TABLE timetable ADD COLUMN "+name+" TEXT NOT NULL DEFAULT ''")
             block_columns={r['name'] for r in db.execute('PRAGMA table_info(time_blocks)')}
-            for name,decl in [('lock','INTEGER'),('photo','INTEGER NOT NULL DEFAULT 0'),('all_day','INTEGER NOT NULL DEFAULT 0')]:
+            for name,decl in [('lock','INTEGER'),('photo','INTEGER NOT NULL DEFAULT 0'),('all_day','INTEGER NOT NULL DEFAULT 0'),('dday','INTEGER NOT NULL DEFAULT 0')]:
                 if name not in block_columns: db.execute('ALTER TABLE time_blocks ADD COLUMN '+name+' '+decl)
             db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
+            db.execute('CREATE TABLE IF NOT EXISTS migrated_deadlines(id TEXT PRIMARY KEY, block_id TEXT NOT NULL)')
+            # One-way, idempotent migration; keep original rows, notes, offsets and completed history.
+            for old in db.execute('SELECT * FROM deadlines WHERE done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)').fetchall():
+                bid=hashlib.sha256(('legacy-deadline:'+old['id']).encode()).hexdigest()[:32]
+                at=int(datetime.combine(datetime.fromtimestamp(old['due'],KST).date(),datetime.min.time(),KST).timestamp())
+                theme={'exam':'공부 / 시험','assignment':'공부 / 과제','semester':'행정','other':'기타'}.get(old['category'],'기타')
+                db.execute("INSERT OR IGNORE INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day,dday) VALUES(?,?,?,?,86400,'once',0,0,0,1,1)",(bid,theme,old['title'],at))
+                db.execute('INSERT INTO migrated_deadlines VALUES(?,?)',(old['id'],bid))
+            # Make migrated subthemes selectable without disturbing custom themes.
+            if db.execute('SELECT 1 FROM migrated_deadlines LIMIT 1').fetchone():
+                themes=json.loads(db.execute("SELECT value FROM routine_settings WHERE key='themes'").fetchone()[0])
+                for t in themes:
+                    if t['name']=='공부':
+                        for c in ('시험','과제'):
+                            if c not in t['children'] and len(t['children'])<30:t['children'].append(c)
+                db.execute("UPDATE routine_settings SET value=? WHERE key='themes'",(json.dumps(themes,ensure_ascii=False),))
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -76,11 +92,11 @@ class Store:
         sid=uuid.uuid4().hex
         with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
         return sid
-    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False):
+    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False, dday=None):
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
         if type(start_at) is not int or not 0<=start_at<=4102444800: raise ValueError('잘못된 시작 시간')
-        if type(all_day) is not bool or (lock is not None and type(lock) is not bool) or (photo is not None and type(photo) is not bool): raise ValueError('일정 옵션 확인')
+        if type(all_day) is not bool or (dday is not None and type(dday) is not bool) or (lock is not None and type(lock) is not bool) or (photo is not None and type(photo) is not bool): raise ValueError('일정 옵션 확인')
         if all_day:
             if type(duration) is not int or not 86400<=duration<=366*86400 or duration%86400 or datetime.fromtimestamp(start_at,KST).hour or datetime.fromtimestamp(start_at,KST).minute or datetime.fromtimestamp(start_at,KST).second or repeat not in ('once','yearly'): raise ValueError('종일 일정 날짜 및 반복 확인')
             lock=False; photo=False
@@ -93,11 +109,15 @@ class Store:
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if block_id is not None and not isinstance(block_id,str): raise ValueError('id 필요')
         with self.db() as db:
+            if dday is None:
+                old=db.execute('SELECT dday FROM time_blocks WHERE id=?',(block_id,)).fetchone()
+                dday=bool(old['dday']) if old else False
+            dday=bool(dday and all_day)
             if block_id is None:
                 block_id=uuid.uuid4().hex
-                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day) VALUES(?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day)))
+                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day,dday) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday)))
             else:
-                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),block_id)).rowcount
+                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=?,dday=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),block_id)).rowcount
                 if not changed: return None
                 db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
         return block_id
@@ -250,7 +270,7 @@ class Store:
                             try: begins.append(first.replace(year=y))
                             except ValueError: pass
                     if any(begin<=d<begin+timedelta(days=b['duration']//86400) for begin in begins):
-                        add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False)
+                        add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=bool(b['dday']))
                     continue
                 for start in self.block_starts(b,lo-b['duration']+1,hi):
                     add('block',b['id'],b['title'],b['theme'],start,start+b['duration'],lock=None if b['lock'] is None else bool(b['lock']),photo=bool(b['photo']))
@@ -258,7 +278,7 @@ class Store:
                 if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
                     skipped=bool(db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone())
                     add('class',c['id'],c['title'],'공부 / 수업',lo+c['start_min']*60,lo+c['end_min']*60,professor=c['professor'],location=c['location'],memo=c['memo'],skipped=skipped)
-            for item in db.execute('SELECT * FROM deadlines WHERE due>=? AND due<? AND done=0',(lo,hi)):
+            for item in db.execute('SELECT * FROM deadlines WHERE due>=? AND due<? AND done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)',(lo,hi)):
                 add('deadline',item['id'],item['title'],'마감',item['due'],item['due'])
             for item in db.execute('SELECT * FROM schedules WHERE active=1'):
                 due=item['next_at']; step=item['period']
@@ -527,20 +547,53 @@ class Store:
             blocks=[dict(r) for r in db.execute('SELECT * FROM time_blocks ORDER BY start_at,id')]
         active=[]
         for b in blocks:
-            b['lock']=None if b['lock'] is None else bool(b['lock']); b['photo']=bool(b['photo']); b['all_day']=bool(b['all_day'])
+            b['lock']=None if b['lock'] is None else bool(b['lock']); b['photo']=bool(b['photo']); b['all_day']=bool(b['all_day']); b['dday']=bool(b['dday'])
             if b['all_day']: continue
             start=self.occurrence(b,now)
             if start is not None:
                 active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
         active.sort(key=lambda b:(b['priority'],b['occurrence_start'],b['id']),reverse=True)
         return {'blocks':blocks,'active':active[0] if active else None,'active_blocks':active,'active_classes':self.active_classes(now),'plan_status':self.plan_status(now),'server_time':now}
+    def dday_items(self,now=None):
+        now=int(time.time()) if now is None else now
+        today=datetime.fromtimestamp(now,KST).date()
+        result=[]
+        with self.db() as db:
+            blocks=db.execute('SELECT * FROM time_blocks WHERE all_day=1 AND dday=1').fetchall()
+        for b in blocks:
+            first=datetime.fromtimestamp(b['start_at'],KST).date()
+            length=timedelta(days=b['duration']//86400)
+            starts=[first]
+            if b['repeat']=='yearly':
+                starts=[]
+                for year in range(max(first.year,today.year-1),max(first.year,today.year)+9):
+                    try: starts.append(first.replace(year=year))
+                    except ValueError: pass
+            possible=[d for d in starts if d+length>today]
+            if not possible: continue
+            start=min(possible); end=start+length-timedelta(days=1)
+            days=(start-today).days
+            due=int(datetime.combine(start,datetime.min.time(),KST).timestamp())
+            result.append(dict(id=b['id'],title=b['title'],theme=b['theme'],due=due,start_day=start.isoformat(),
+                               end_day=end.isoformat(),days_left=days,dday='진행 중' if days<=0 and end>start else self.deadline_label(days),done=0))
+        return dict(items=sorted(result,key=lambda r:(r['due'],r['id'])),server_time=now)
+    def current_schedule(self,now=None):
+        now=int(time.time()) if now is None else now
+        day=datetime.fromtimestamp(now,KST).date().isoformat()
+        rows=[r for r in self.agenda(day)['items'] if not r.get('completed') and not r.get('skipped') and not r.get('all_day') and r.get('completion_key')]
+        active=[r for r in rows if r['start']<=now<r['end']]
+        future=[r for r in rows if r['start']>now]
+        if not future:
+            tomorrow=(date.fromisoformat(day)+timedelta(days=1)).isoformat()
+            future=[r for r in self.agenda(tomorrow)['items'] if not r.get('completed') and not r.get('skipped') and not r.get('all_day') and r.get('completion_key') and r['start']>now]
+        return dict(day=day,active=active[0] if active else None,next=future[0] if future else None,server_time=now)
     def focus_state(self,now=None):
         state=self.blocks(now)
         plan=state['plan_status']
         with self.db() as db:
             done={r['key'] for r in db.execute("SELECT key FROM occurrence_completions WHERE key LIKE 'block:%'")}
         active=[b for b in state['active_blocks'] if 'block:'+b['id']+':'+str(b['occurrence_start']) not in done]
-        return dict(version='0.10.9',server_time=state['server_time'],active_blocks=active,
+        return dict(version='0.10.10',server_time=state['server_time'],active_blocks=active,
                     plan_status=dict(planned_focus=plan['planned_focus'],night=plan['night']))
     @staticmethod
     def deadline_label(days):
@@ -605,6 +658,10 @@ class Store:
                     db.execute('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,NULL)',(eid,s['id'],s['title'],s['body'],due))
                 db.execute('UPDATE schedules SET next_at=?,active=? WHERE id=?',(due+p if p else due,int(bool(p)),s['id']))
             for item in db.execute('SELECT * FROM deadlines WHERE done=0'):
+                migrated=db.execute('SELECT block_id FROM migrated_deadlines WHERE id=?',(item['id'],)).fetchone()
+                if migrated:
+                    block=db.execute('SELECT * FROM time_blocks WHERE id=?',(migrated['block_id'],)).fetchone()
+                    if not block or not block['all_day'] or block['repeat']!='once' or datetime.fromtimestamp(block['start_at'],KST).date()!=datetime.fromtimestamp(item['due'],KST).date(): continue
                 sid='deadline:'+item['id']
                 for offset in json.loads(item['offsets']):
                     due=self.reminder_due(item['due'],offset)
@@ -680,12 +737,14 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/macros': return self.respond(200,{'macros':s.macros()})
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
+                if path=='/api/dday': return self.respond(200,s.dday_items())
+                if path=='/api/current': return self.respond(200,s.current_schedule())
                 if path=='/api/focus': return self.respond(200,s.focus_state())
                 if path=='/api/blocks': return self.respond(200,s.blocks())
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
-                if path=='/api/health': return self.respond(200,{'version':'0.10.9','time':int(time.time())})
+                if path=='/api/health': return self.respond(200,{'version':'0.10.10','time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
@@ -728,7 +787,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok=s.delete_class(data['id'])
                     return self.respond(200 if ok else 404,{'ok':ok})
                 if path=='/api/blocks':
-                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'),data.get('lock'),data.get('photo'),data.get('all_day',False))
+                    bid=s.save_block(data.get('theme'),data.get('title'),data.get('start_at'),data.get('duration'),data.get('repeat','once'),data.get('priority',0),data.get('id'),data.get('lock'),data.get('photo'),data.get('all_day',False),data.get('dday'))
                     return self.respond(200 if data.get('id') else 201,{'id':bid}) if bid else self.respond(404,{'error':'없는 시간 블록'})
                 if path=='/api/blocks/delete':
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')
@@ -779,7 +838,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    print(f'MyRoutine v0.10.9 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
+    print(f'MyRoutine v0.10.10 | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: stop.set(); server.server_close()

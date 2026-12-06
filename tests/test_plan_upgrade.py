@@ -64,7 +64,7 @@ class PlanUpgradeTests(unittest.TestCase):
         state=self.s.focus_state(at)
         self.assertEqual(state['active_blocks'][0]['title'],'집중 일정')
         self.assertTrue(state['active_blocks'][0]['lock'])
-        self.assertEqual(state['version'],'0.10.9')
+        self.assertEqual(state['version'],'0.10.10')
         self.assertEqual(self.s.focus_state(at+3600)['active_blocks'],[])
 
     def test_completion_photo_and_repeat(self):
@@ -104,3 +104,28 @@ class PlanUpgradeTests(unittest.TestCase):
         self.assertEqual(self.s.agenda(day)['items'],[])
         self.s.save_plan(day,[],False)
         self.assertEqual(self.s.review(day)['items'][0]['title'],'면도')
+
+    def test_unified_dday_and_migration(self):
+        from datetime import datetime
+        from server.server import KST
+        at=int(datetime(2027,1,2,tzinfo=KST).timestamp())
+        old=self.s.save_deadline('등록금','semester','',at,'기존 메모',[1])
+        self.s=Store(self.s.path)
+        self.assertEqual(len(self.s.dday_items(at)['items']),1)
+        self.assertEqual(self.s.deadlines(at)['deadlines'][0]['notes'],'기존 메모')
+        self.assertEqual(len(self.s.agenda('2027-01-02')['items']),1)
+        self.s=Store(self.s.path)
+        self.assertEqual(len(self.s.dday_items(at)['items']),1)
+        self.s.save_block('교류','생일',at,86400,'yearly',all_day=True,dday=True)
+        self.s.save_block('공부','시험기간',at,86400*3,'once',all_day=True,dday=True)
+        self.assertEqual(next(x for x in self.s.dday_items(at+86400)['items'] if x['title']=='시험기간')['dday'],'진행 중')
+        self.assertEqual(next(x for x in self.s.dday_items(at+86400)['items'] if x['title']=='생일')['start_day'],'2028-01-02')
+    def test_current_schedule(self):
+        from datetime import datetime
+        from server.server import KST
+        at=int(datetime(2027,1,2,10,tzinfo=KST).timestamp())
+        self.s.save_block('공부','현재',at,3600,'once')
+        self.s.save_block('공부','다음',at+3600,3600,'once')
+        result=self.s.current_schedule(at+1800)
+        self.assertEqual(result['active']['title'],'현재')
+        self.assertEqual(result['next']['title'],'다음')
