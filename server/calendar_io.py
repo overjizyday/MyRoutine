@@ -10,7 +10,7 @@ try:
 except ImportError:
     from lunar import lunar_occurrences
 KST=timezone(timedelta(hours=9))
-FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap')
+FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap','range_first','range_last')
 def blocks(store):
     with store.db() as db:
         rows=[dict(r) for r in db.execute('SELECT * FROM time_blocks ORDER BY id')]
@@ -217,10 +217,8 @@ def import_calendar(store,fmt,content,branch_id=None):
         return result
 
 
-def stage_calendar(store,fmt,content,name):
+def normalized_calendar(store,fmt,content):
     """Parse and validate in an isolated database; never touch main schedule tables."""
-    if not isinstance(name,str) or not name.strip():name='가져온 일정'
-    name=name.strip()[:120]
     with tempfile.TemporaryDirectory() as td:
         scratch=type(store)(Path(td)/'branch.sqlite3')
         info=import_calendar(scratch,fmt,content)
@@ -228,21 +226,40 @@ def stage_calendar(store,fmt,content,name):
         if not (data['blocks'] or data['plans'] or data['classes']):raise ValueError('가져올 수 있는 일정이 없습니다')
         normalized=json.dumps(data,ensure_ascii=False,separators=(',',':'))
         if len(normalized.encode())>5*1024*1024:raise ValueError('변환된 일정이 5MB를 초과합니다')
-        dates=[datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in data['blocks']]
-        dates.extend(x['day'] for x in data['plans'])
-        dates.extend(x['first_date'] for x in data['classes'])
-        summary=dict(blocks=len(data['blocks']),plans=len(data['plans']),classes=len(data['classes']),skipped=info['skipped'],warnings=info['warnings'],first_day=min(dates),format=fmt)
+        first,last=calendar_bounds(data)
+        summary=dict(blocks=len(data['blocks']),plans=len(data['plans']),classes=len(data['classes']),skipped=info['skipped'],warnings=info['warnings'],first_day=first,last_day=last,format=fmt)
+    return normalized,summary
+
+def calendar_bounds(data):
+    starts=[];ends=[]
+    for b in data['blocks']:
+        start=datetime.fromtimestamp(b['start_at'],KST).date()
+        if b['repeat']=='lunar_yearly':
+            dates=lunar_occurrences(start,b['lunar_month'],b['lunar_day'],b['lunar_leap'],start.year-1,2050)
+            if dates:start=dates[0]
+            finish=start+timedelta(days=b['duration']//86400-1)
+        else:finish=datetime.fromtimestamp(b['start_at']+b['duration']-1,KST).date()
+        starts.append(start.isoformat());ends.append(finish.isoformat())
+    starts.extend(p['day'] for p in data['plans']);ends.extend(p['day'] for p in data['plans'])
+    starts.extend(c['first_date'] for c in data['classes']);ends.extend(c['last_date'] for c in data['classes'])
+    return min(starts),max(ends)
+
+def stage_calendar(store,fmt,content,name):
+    if not isinstance(name,str) or not name.strip():name='가져온 일정'
+    name=name.strip()[:120]
+    normalized,summary=normalized_calendar(store,fmt,content)
     bid=uuid.uuid4().hex
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         if db.execute('SELECT COUNT(*) FROM calendar_branches').fetchone()[0]>=30:raise ValueError('브랜치 최대 30개 · 기존 브랜치를 정리하세요')
         db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',(bid,name,int(time.time()),normalized,json.dumps(summary,ensure_ascii=False)))
+        db.execute('INSERT INTO calendar_sets(branch_id,enabled,first_day,last_day,auto_finish) VALUES(?,0,?,?,1)',(bid,summary['first_day'],summary['last_day']))
     return dict(id=bid,name=name,state='pending',**summary)
 
 def branches(store):
     with store.db() as db:
-        rows=db.execute("SELECT b.id,b.name,b.created,b.state,b.summary,b.merged_at,b.merge_result,COALESCE(s.enabled,0) AS enabled,COALESCE(s.first_day,'') AS set_first,COALESCE(s.last_day,'') AS set_last FROM calendar_branches b LEFT JOIN calendar_sets s ON b.id=s.branch_id ORDER BY b.created DESC,b.id").fetchall()
-    return dict(branches=[dict(id=r['id'],name=r['name'],created=r['created'],state=r['state'],merged_at=r['merged_at'],enabled=bool(r['enabled']),set_first=r['set_first'],set_last=r['set_last'],
+        rows=db.execute("SELECT b.id,b.name,b.created,b.state,b.summary,b.merged_at,b.merge_result,COALESCE(s.enabled,0) AS enabled,COALESCE(s.first_day,'') AS set_first,COALESCE(s.last_day,'') AS set_last,COALESCE(s.auto_finish,0) AS auto_finish FROM calendar_branches b LEFT JOIN calendar_sets s ON b.id=s.branch_id ORDER BY b.created DESC,b.id").fetchall()
+    return dict(branches=[dict(id=r['id'],name=r['name'],created=r['created'],state=r['state'],merged_at=r['merged_at'],enabled=bool(r['enabled']),set_first=r['set_first'],set_last=r['set_last'],auto_finish=bool(r['auto_finish']),
         **json.loads(r['summary']),merge_result=json.loads(r['merge_result']) if r['merge_result'] else None) for r in rows])
 
 def branch_row(store,bid):
@@ -313,7 +330,8 @@ def reset_snapshot(store,db):
     # Legacy reminders are kept as disabled rows, not exported into the calendar.
     legacy=[dict(r) for r in db.execute('SELECT * FROM schedules WHERE active=1 ORDER BY id')]
     # next_at can advance naturally when reminders fire; conservative retry is safe.
-    digest=hashlib.sha256(json.dumps([data,legacy],sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+    sets=[dict(r) for r in db.execute('SELECT * FROM calendar_sets ORDER BY branch_id')]
+    digest=hashlib.sha256(json.dumps([data,legacy,sets],sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
     return dict(format='json',content=content,filename='MyRoutine-before-reset-'+datetime.now(KST).strftime('%Y%m%d-%H%M%S')+'.json',digest=digest)
 
 def reset_main(store,branch,confirm,digest=None):
@@ -371,7 +389,12 @@ def configure_set(store,bid,enabled,first_day='',last_day=''):
         db.execute('BEGIN IMMEDIATE')
         row=db.execute('SELECT state FROM calendar_branches WHERE id=?',(bid,)).fetchone()
         if not row or row['state']!='pending':raise ValueError('병합되지 않은 브랜치만 일정 세트로 적용 가능')
-        db.execute('INSERT OR REPLACE INTO calendar_sets VALUES(?,?,?,?)',(bid,int(enabled),first_day,last_day))
+        previous=db.execute('SELECT auto_finish FROM calendar_sets WHERE branch_id=?',(bid,)).fetchone()
+        auto=bool(previous and previous['auto_finish'])
+        if auto and (not first_day or not last_day):
+            first_day,last_day=calendar_bounds(json.loads(db.execute('SELECT content FROM calendar_branches WHERE id=?',(bid,)).fetchone()[0]))
+        if auto and (date.fromisoformat(last_day)-date.fromisoformat(first_day)).days>3660:raise ValueError('자동 종료 세트의 적용 기간은 최대 3661일')
+        db.execute('INSERT OR REPLACE INTO calendar_sets(branch_id,enabled,first_day,last_day,auto_finish) VALUES(?,?,?,?,?)',(bid,int(enabled),first_day,last_day,int(auto)))
         db.execute("DELETE FROM deliveries WHERE ack IS NULL AND schedule_id LIKE ?",('set:'+bid+':%',))
     return dict(ok=True,id=bid,enabled=enabled,set_first=first_day,set_last=last_day)
 
@@ -461,8 +484,84 @@ def move_main_blocks(store,ids,name):
         bid=uuid.uuid4().hex
         summary=dict(blocks=len(selected),plans=0,classes=0,skipped=0,warnings=[],first_day=min(datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in selected),format='json')
         db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',(bid,name.strip(),int(time.time()),content,json.dumps(summary,ensure_ascii=False)))
-        db.execute('INSERT INTO calendar_sets VALUES(?,1,\'\',\'\')',(bid,))
+        db.execute("INSERT INTO calendar_sets(branch_id,enabled,first_day,last_day,auto_finish) VALUES(?,1,'','',0)",(bid,))
         for x in selected:
             db.execute('DELETE FROM time_blocks WHERE id=?',(x['id'],))
             db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+x['id'],))
     return dict(id=bid,name=name.strip(),enabled=True,**summary)
+
+
+def replace_set(store,bid,fmt,content):
+    branch_row(store,bid)
+    normalized,summary=normalized_calendar(store,fmt,content)
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row=db.execute('SELECT b.state,b.name,s.enabled,s.first_day,s.last_day,s.auto_finish FROM calendar_branches b JOIN calendar_sets s ON b.id=s.branch_id WHERE b.id=?',(bid,)).fetchone()
+        if not row or row['state']!='pending':raise ValueError('교체할 수 없는 브랜치')
+        # A replacement keeps the selected set identity and activation window.
+        db.execute('UPDATE calendar_branches SET content=?,summary=? WHERE id=?',(normalized,json.dumps(summary,ensure_ascii=False),bid))
+        db.execute("DELETE FROM deliveries WHERE ack IS NULL AND schedule_id LIKE ?",('set:'+bid+':%',))
+    return dict(id=bid,name=row['name'],enabled=bool(row['enabled']),set_first=row['first_day'],set_last=row['last_day'],**summary)
+
+def finish_sets(store,now):
+    today=datetime.fromtimestamp(now,KST).date().isoformat()
+    with store.db() as db:
+        ids=[r[0] for r in db.execute("SELECT branch_id FROM calendar_sets WHERE enabled=1 AND auto_finish=1 AND last_day<>'' AND last_day<?",(today,))]
+    for bid in ids:
+        # Finalization is atomic. A failure leaves the source branch intact for retry.
+        finish_set(store,bid,today,now)
+
+def finish_set(store,bid,today,now):
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row=db.execute("""SELECT b.content,b.name,s.first_day,s.last_day FROM calendar_sets s JOIN calendar_branches b ON b.id=s.branch_id
+            WHERE b.id=? AND b.state='pending' AND s.enabled=1 AND s.auto_finish=1 AND s.last_day<>'' AND s.last_day<?""",(bid,today)).fetchone()
+        if not row:return
+        data=json.loads(row['content'])
+        first=date.fromisoformat(row['first_day']);last=date.fromisoformat(row['last_day'])
+        lower=midnight(first);upper=midnight(last+timedelta(days=1))
+        # Bound all recurrence to the activation window, preserving per-occurrence completion keys.
+        # IDs stay stable via range columns instead of materializing thousands of rows.
+        for b in data['blocks']:
+            if db.execute('SELECT 1 FROM time_blocks WHERE id=?',(b['id'],)).fetchone():continue
+            keys=['id',*FIELDS]
+            b=dict(b,range_first=max(first.isoformat(),b.get('range_first','')),range_last=min(last.isoformat(),b.get('range_last') or last.isoformat()))
+            if b['range_first']>b['range_last']:continue
+            vals=[b[k] for k in keys]
+            db.execute('INSERT INTO time_blocks('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',vals)
+        for c in data['classes']:
+            if db.execute('SELECT 1 FROM timetable WHERE id=?',(c['id'],)).fetchone():continue
+            start=max(c['first_date'],first.isoformat());end=min(c['last_date'],last.isoformat())
+            if end<start:continue
+            c=dict(c,first_date=start,last_date=end)
+            keys=list(c)
+            db.execute('INSERT INTO timetable('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',[c[k] for k in keys])
+            for x in data['class_exceptions']:
+                if x['id']==c['id'] and start<=x['day']<=end:db.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(x['id'],x['day']))
+        # Same-date main plans are merged item by item, keeping existing IDs and options.
+        # Overflow is retained as one-off blocks with the original review records untouched.
+        for p in data['plans']:
+            day=p['day']
+            if not first.isoformat()<=day<=last.isoformat():continue
+            old=db.execute('SELECT * FROM daily_plans WHERE day=?',(day,)).fetchone()
+            items=json.loads(old['items']) if old else []
+            ids={i['id'] for i in items};sigs={(i['title'],i['start'],i['end'],i['kind']) for i in items}
+            for i in p['items']:
+                sig=(i['title'],i['start'],i['end'],i['kind'])
+                if i['id'] in ids or sig in sigs:continue
+                # Retain the full original plan, even if more than the editor's normal 40 items.
+                items.append(i);ids.add(i['id']);sigs.add(sig)
+            items.sort(key=lambda i:(i['start'],i['end'],i['title']))
+            db.execute('INSERT OR REPLACE INTO daily_plans VALUES(?,?,?,?)',(day,json.dumps(items,ensure_ascii=False),old['confirmed'] if old else int(p['confirmed']),now))
+            if not old:db.execute('INSERT OR REPLACE INTO routine_settings VALUES(?,?)',('plan_exception:'+day,json.dumps(p.get('exception',''),ensure_ascii=False)))
+        db.execute("DELETE FROM deliveries WHERE ack IS NULL AND schedule_id LIKE ?",('set:'+bid+':%',))
+        db.execute('DELETE FROM calendar_sets WHERE branch_id=?',(bid,))
+        db.execute('DELETE FROM calendar_branches WHERE id=?',(bid,))
+
+
+def block_bounds(b):
+    # sqlite.Row and dict both support keys(), but Row has no get().
+    first=b['range_first'] if 'range_first' in b.keys() else ''
+    last=b['range_last'] if 'range_last' in b.keys() else ''
+    return (midnight(date.fromisoformat(first)) if first else 0,
+            midnight(date.fromisoformat(last)+timedelta(days=1)) if last else 2**63-1)

@@ -311,3 +311,34 @@ class PlanUpgradeTests(unittest.TestCase):
         self.assertEqual(self.s.agenda('2025-01-03')['items'],[])
         self.assertFalse(c.branches(self.s)['branches'][0]['enabled'])
         self.assertEqual(self.s.review('2025-01-02')['items'][0]['title'],'평상시 공부')
+
+    def test_auto_set_dates_replacement_and_finish(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2025,1,2,10,tzinfo=KST).timestamp())
+        src=Store(Path(self.tmp.name)/'finite')
+        src.save_block('공부','원래 공부',at,3600,'daily',lock=True)
+        src.save_block('기타','시험',at-36000+2*86400,2*86400,'once',all_day=True)
+        p=c.stage_calendar(self.s,'json',c.export_calendar(src,'json')['content'],'시험')
+        self.assertEqual((p['first_day'],p['last_day']),('2025-01-02','2025-01-05'))
+        c.configure_set(self.s,p['id'],True,p['first_day'],p['last_day'])
+        replacement=Store(Path(self.tmp.name)/'replace')
+        bid=replacement.save_block('공부','새 공부',at+86400,3600,'daily',lock=True)
+        with self.assertRaises(ValueError):c.replace_set(self.s,p['id'],'json','{}')
+        self.assertEqual(self.s.agenda('2025-01-02')['items'][0]['title'],'원래 공부')
+        c.replace_set(self.s,p['id'],'json',c.export_calendar(replacement,'json')['content'])
+        self.assertEqual(self.s.agenda('2025-01-02')['items'],[])
+        self.assertEqual(self.s.agenda('2025-01-03')['items'][0]['title'],'새 공부')
+        key=self.s.current_schedule(at+86400)['active']['completion_key']
+        self.s.complete_occurrence('2025-01-03',key)
+        c.finish_sets(self.s,at+4*86400)
+        self.assertEqual(c.branches(self.s)['branches'],[])
+        self.assertEqual(self.s.agenda('2025-01-03')['items'],[])
+        self.assertEqual(self.s.agenda('2025-01-04')['items'][0]['id'],bid)
+        self.assertEqual(self.s.agenda('2025-01-06')['items'],[])
+        self.assertEqual(self.s.focus_state(at+4*86400)['active_blocks'],[])
+        self.assertEqual(self.s.review('2025-01-03')['items'][0]['title'],'새 공부')
+        other=Store(Path(self.tmp.name)/'restored')
+        c.import_calendar(other,'json',c.export_calendar(self.s,'json')['content'])
+        self.assertEqual(other.agenda('2025-01-06')['items'],[])

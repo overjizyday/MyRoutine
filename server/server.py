@@ -1,4 +1,4 @@
-"""MyRoutine v0.10.17: single-user, single receiving device, Python 3.10+."""
+"""MyRoutine v0.10.18: single-user, single receiving device, Python 3.10+."""
 import argparse, base64, binascii, hashlib, hmac, json, os, secrets, sqlite3, threading, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, date, timezone, timedelta
@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.10.17'
+VERSION = '0.10.18'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -75,6 +75,12 @@ class Store:
             db.execute('INSERT OR IGNORE INTO routine_settings VALUES(?,?)',('themes',json.dumps(DEFAULT_THEMES,ensure_ascii=False)))
             db.execute('CREATE TABLE IF NOT EXISTS migrated_deadlines(id TEXT PRIMARY KEY, block_id TEXT NOT NULL)')
             db.execute("CREATE TABLE IF NOT EXISTS calendar_sets(branch_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, first_day TEXT NOT NULL DEFAULT '', last_day TEXT NOT NULL DEFAULT '')")
+            if 'auto_finish' not in {r[1] for r in db.execute('PRAGMA table_info(calendar_sets)')}:
+                db.execute('ALTER TABLE calendar_sets ADD COLUMN auto_finish INTEGER NOT NULL DEFAULT 0')
+                db.execute("UPDATE calendar_sets SET auto_finish=1 WHERE first_day<>'' AND last_day<>''")
+            for col in ('range_first','range_last'):
+                if col not in {r[1] for r in db.execute('PRAGMA table_info(time_blocks)')}:
+                    db.execute("ALTER TABLE time_blocks ADD COLUMN "+col+" TEXT NOT NULL DEFAULT ''")
             # One-way, idempotent migration; keep original rows, notes, offsets and completed history.
             legacy=db.execute('SELECT * FROM deadlines WHERE done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)').fetchall()
             for old in legacy:
@@ -106,7 +112,7 @@ class Store:
         sid=uuid.uuid4().hex
         with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
         return sid
-    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False, dday=None, dday_days=None, lunar_month=None, lunar_day=None, lunar_leap=None):
+    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False, dday=None, dday_days=None, lunar_month=None, lunar_day=None, lunar_leap=None, range_first=None, range_last=None):
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
         if type(start_at) is not int or not 0<=start_at<=4102444800: raise ValueError('잘못된 시작 시간')
@@ -124,6 +130,12 @@ class Store:
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if block_id is not None and not isinstance(block_id,str): raise ValueError('id 필요')
         with self.db() as db:
+            prior_range=db.execute('SELECT range_first,range_last FROM time_blocks WHERE id=?',(block_id,)).fetchone()
+            range_first=range_first if range_first is not None else prior_range['range_first'] if prior_range else ''
+            range_last=range_last if range_last is not None else prior_range['range_last'] if prior_range else ''
+            if range_first:self.plan_date(range_first)
+            if range_last:self.plan_date(range_last)
+            if range_first and range_last and range_first>range_last:raise ValueError('반복 적용 기간 확인')
             if dday is None:
                 old=db.execute('SELECT dday FROM time_blocks WHERE id=?',(block_id,)).fetchone()
                 dday=bool(old['dday']) if old else False
@@ -141,9 +153,9 @@ class Store:
             dday=bool(dday and all_day)
             if block_id is None:
                 block_id=uuid.uuid4().hex
-                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day,dday,dday_days,lunar_month,lunar_day,lunar_leap) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),dday_days,lunar_month,lunar_day,int(lunar_leap)))
+                db.execute('INSERT INTO time_blocks(id,theme,title,start_at,duration,repeat,priority,lock,photo,all_day,dday,dday_days,lunar_month,lunar_day,lunar_leap,range_first,range_last) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(block_id,theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),dday_days,lunar_month,lunar_day,int(lunar_leap),range_first,range_last))
             else:
-                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=?,dday=?,dday_days=?,lunar_month=?,lunar_day=?,lunar_leap=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),dday_days,lunar_month,lunar_day,int(lunar_leap),block_id)).rowcount
+                changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=?,dday=?,dday_days=?,lunar_month=?,lunar_day=?,lunar_leap=?,range_first=?,range_last=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),dday_days,lunar_month,lunar_day,int(lunar_leap),range_first,range_last,block_id)).rowcount
                 if not changed: return None
                 db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
         return block_id
@@ -269,6 +281,7 @@ class Store:
     @staticmethod
     def block_starts(b, lo, hi):
         if b['all_day']: return
+        first,last=calendar_io.block_bounds(b);lo=max(lo,first);hi=min(hi,last)
         start=b['start_at']; repeat=b['repeat']
         if repeat=='once':
             if lo<=start<hi: yield start
@@ -286,6 +299,8 @@ class Store:
             rows.append(dict(source=source,id=id,title=title,theme=theme,start=start,end=end,**extra))
         with self.db() as db:
             for b in db.execute('SELECT * FROM time_blocks'):
+                bound_first,bound_last=calendar_io.block_bounds(b)
+                if lo>=bound_last or hi<=bound_first:continue
                 if b['all_day']:
                     first=datetime.fromtimestamp(b['start_at'],KST).date()
                     begins=[first]
@@ -301,7 +316,7 @@ class Store:
                         add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=bool(b['dday']))
                     continue
                 for start in self.block_starts(b,lo-b['duration']+1,hi):
-                    add('block',b['id'],b['title'],b['theme'],start,start+b['duration'],lock=None if b['lock'] is None else bool(b['lock']),photo=bool(b['photo']))
+                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=None if b['lock'] is None else bool(b['lock']),photo=bool(b['photo']))
             for c in db.execute('SELECT * FROM timetable'):
                 if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
                     skipped=bool(db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone())
@@ -388,6 +403,8 @@ class Store:
     def occurrence(block,now):
         start=block['start_at']; repeat=block['repeat']
         if now<start: return None
+        first,last=calendar_io.block_bounds(block)
+        if not first<=now<last:return None
         if repeat!='once':
             period=604800 if repeat=='weekly' else 86400
             start+=((now-start)//period)*period
@@ -395,7 +412,7 @@ class Store:
                 while datetime.fromtimestamp(start,KST).weekday()>=5:
                     start-=86400
                 if start<block['start_at']: return None
-        return start if start<=now<start+block['duration'] else None
+        return start if first<=start<=now<min(last,start+block['duration']) else None
     @staticmethod
     def plan_date(day):
         if not isinstance(day,str): raise ValueError('날짜 필요')
@@ -469,7 +486,7 @@ class Store:
         spans=[(i['start'],i['end']) for i in items if i.get('kind','normal')=='normal']
         with self.db() as db:
             for b in db.execute('SELECT * FROM time_blocks'):
-                for start in self.block_starts(b,lo-b['duration']+1,hi): spans.append((max(0,(start-lo)//60),min(1440,(start+b['duration']-lo)//60)))
+                for start in self.block_starts(b,lo-b['duration']+1,hi): spans.append((max(0,(start-lo)//60),min(1440,(min(start+b['duration'],calendar_io.block_bounds(b)[1])-lo)//60)))
             for c in db.execute('SELECT * FROM timetable'):
                 if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()) and not db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone(): spans.append((c['start_min'],c['end_min']))
         for r in calendar_io.set_rows(self,day):
@@ -505,7 +522,7 @@ class Store:
         return dict(items=additions,conflicts=conflicts)
     def save_plan(self,day,items,confirmed,exception=''):
         self.plan_date(day)
-        if type(confirmed) is not bool or not isinstance(items,list) or len(items)>40: raise ValueError('계획 형식 확인')
+        if type(confirmed) is not bool or not isinstance(items,list) or len(items)>1000: raise ValueError('계획 형식 확인')
         if not isinstance(exception,str) or len(exception)>200: raise ValueError('예외 사유 확인')
         prior={i['id']:i for i in self.plan(day)['items']}
         clean=[]; seen_ids=set()
@@ -582,7 +599,7 @@ class Store:
             if b['all_day']: continue
             start=self.occurrence(b,now)
             if start is not None:
-                active.append({**b,'occurrence_start':start,'occurrence_end':start+b['duration']})
+                active.append({**b,'occurrence_start':start,'occurrence_end':min(start+b['duration'],calendar_io.block_bounds(b)[1])})
         active.sort(key=lambda b:(b['priority'],b['occurrence_start'],b['id']),reverse=True)
         return {'blocks':blocks,'active':active[0] if active else None,'active_blocks':active,'active_classes':self.active_classes(now),'plan_status':self.plan_status(now),'server_time':now}
     def dday_items(self,now=None):
@@ -603,7 +620,8 @@ class Store:
                 for year in range(max(first.year,today.year-1),max(first.year,today.year)+9):
                     try: starts.append(first.replace(year=year))
                     except ValueError: pass
-            possible=[d for d in starts if d+length>today and (not b.get('set_first') or d.isoformat()>=b['set_first']) and (not b.get('set_last') or d.isoformat()<=b['set_last'])]
+            if b.get('range_last') and today.isoformat()>b['range_last']:continue
+            possible=[d for d in starts if (not b.get('range_last') or d.isoformat()<=b['range_last']) and (not b.get('range_first') or (d+length-timedelta(days=1)).isoformat()>=b['range_first']) and d+length>today and (not b.get('set_first') or d.isoformat()>=b['set_first']) and (not b.get('set_last') or d.isoformat()<=b['set_last'])]
             if not possible: continue
             start=min(possible); end=start+length-timedelta(days=1)
             days=(start-today).days
@@ -687,6 +705,7 @@ class Store:
         return {'deadlines':rows,'server_time':now}
     def tick(self, now=None):
         now=int(time.time()) if now is None else now
+        calendar_io.finish_sets(self,now)
         days={datetime.fromtimestamp(x,KST).date().isoformat() for x in (now,now-EXPIRY)}
         set_events={}
         for day in days:
@@ -806,12 +825,13 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path=='/api/calendar/import' else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/calendar/import','/api/calendar/set/replace') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json')))
                 if path=='/api/calendar/import': return self.respond(201,calendar_io.stage_calendar(s,data.get('format'),data.get('content'),data.get('name','가져온 일정')))
                 if path=='/api/calendar/range': return self.respond(200,calendar_io.calendar_range(s,data.get('branch','main'),data.get('start'),data.get('days')))
+                if path=='/api/calendar/set/replace': return self.respond(200,calendar_io.replace_set(s,data.get('id'),data.get('format'),data.get('content')))
                 if path=='/api/calendar/set/move': return self.respond(201,calendar_io.move_main_blocks(s,data.get('ids'),data.get('name')))
                 if path=='/api/calendar/set': return self.respond(200,calendar_io.configure_set(s,data.get('id'),data.get('enabled'),data.get('first_day',''),data.get('last_day','')))
                 if path=='/api/calendar/merge': return self.respond(200,calendar_io.merge_branch(s,data.get('id')))
