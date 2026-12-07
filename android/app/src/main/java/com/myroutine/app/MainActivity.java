@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
             switch(w){case 0:choose(LocalDate.now(DeadlineDay.KST));break;case 1:go(TimetableActivity.class);break;
             case 3:go(PlanActivity.class);break;case 4:go(BlockActivity.class);break;case 5:go(ThemeActivity.class);break;case 6:go(FocusActivity.class);break;case 7:go(WakeActivity.class);break;case 8:go(ScheduleActivity.class);break;case 9:connection();break;
             case 10:prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().putString("status","수신 중지됨").apply();break;
-            case 11:new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().remove("address").remove("token").putString("status","인증 해제").apply();requestId++;loading=false;items=new JSONArray();renderAgenda();render();agendaStatus.setText("메뉴에서 서버를 연결하세요.");}).show();break;
+            case 11:new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().remove("address").remove("token").putString("status","인증 해제").apply();ScheduleWake.clearIdentity(this);requestId++;loading=false;items=new JSONArray();renderAgenda();render();agendaStatus.setText("메뉴에서 서버를 연결하세요.");}).show();break;
             case 12:startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));break;
             }});}
         Window window=drawer.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.START|Gravity.TOP);}
@@ -280,6 +280,7 @@ public class MainActivity extends Activity {
     }
     private boolean startReception(String address,String token){try{
         String base=Api.validate(address),key=token.trim();if(!key.matches("[a-fA-F0-9]{64}"))throw new IllegalArgumentException("64자리 서버 인증 키를 입력하세요");
+        if(!base.equals(prefs.getString("address",""))||!key.equals(prefs.getString("token","")))ScheduleWake.clearIdentity(this);
         if(!prefs.edit().putString("address",base).putString("token",key).putString("status","연결 중…").commit())throw new IllegalStateException("설정 저장 실패");
         DeadlineWidget.renderAll(this);
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);return true;}
@@ -287,6 +288,6 @@ public class MainActivity extends Activity {
     }catch(Exception e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();return false;}}
     private void launch(){if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){Toast.makeText(this,"알림 권한이 필요합니다",Toast.LENGTH_LONG).show();return;}prefs.edit().putBoolean("reception_requested",true).apply();startForegroundService(new Intent(this,ReminderService.class));}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==10&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)launch();}
-    @Override protected void onResume(){super.onResume();ReceptionRestore.startIfRequested(this);handler.removeCallbacks(refresh);handler.post(refresh);loadAgenda();}
+    @Override protected void onResume(){super.onResume();ReceptionRestore.startIfRequested(this);ScheduleWake.refresh(this);handler.removeCallbacks(refresh);handler.post(refresh);loadAgenda();}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
 }

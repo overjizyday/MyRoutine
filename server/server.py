@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.10.19'
+VERSION = '0.11.0'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -630,6 +630,29 @@ class Store:
             result.append(dict(id=b['id'],title=b['title'],theme=b['theme'],due=due,start_day=start.isoformat(),
                                end_day=end.isoformat(),days_left=days,dday='진행 중' if days<=0 and end>start else self.deadline_label(days),done=0))
         return dict(items=sorted(result,key=lambda r:(r['due'],r['id'])),server_time=now)
+    def wake_schedule(self,now=None):
+        """Find planned sleep ends, including sleep across midnight and active sets."""
+        now=int(time.time()) if now is None else now
+        today=datetime.fromtimestamp(now,KST).date()
+        names={'수면','취침','취침시간','수면시간','취침예정','취침예정시간','잠자기','잠','sleep','bedtime','sleeping'}
+        def is_sleep(value):
+            return ''.join(str(value).casefold().split()) in names
+        spans=set()
+        for offset in range(-1,8):
+            day=today+timedelta(days=offset)
+            for r in self.agenda(day.isoformat(),include_finished=True)['items']:
+                if r['source'] not in ('block','plan') or r.get('all_day') or r.get('skipped'):continue
+                if r['end']<=r['start']:continue
+                if is_sleep(r['title']) or is_sleep(r['theme'].split(' / ')[-1]):
+                    spans.add((r['start'],r['end']))
+        merged=[]
+        for start,end in sorted(spans):
+            if merged and start<=merged[-1][1]:
+                merged[-1][1]=max(merged[-1][1],end)
+            else:merged.append([start,end])
+        horizon=int(datetime.combine(today+timedelta(days=7),datetime.min.time(),KST).timestamp())
+        # A short lookback lets a previously scheduled alarm survive a poll at its exact boundary.
+        return dict(items=[dict(start=start,end=end) for start,end in merged if now-120<=end<horizon],server_time=now)
     def current_schedule(self,now=None):
         now=int(time.time()) if now is None else now
         day=datetime.fromtimestamp(now,KST).date().isoformat()
@@ -817,6 +840,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/calendar/branches': return self.respond(200,calendar_io.branches(s))
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,'json'))
                 if path=='/api/dday': return self.respond(200,s.dday_items())
+                if path=='/api/wake/next': return self.respond(200,s.wake_schedule())
                 if path=='/api/current': return self.respond(200,s.current_schedule())
                 if path=='/api/focus': return self.respond(200,s.focus_state())
                 if path=='/api/blocks': return self.respond(200,s.blocks())

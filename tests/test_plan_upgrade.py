@@ -358,3 +358,34 @@ class PlanUpgradeTests(unittest.TestCase):
         c.finish_sets(self.s,at+86400)
         self.assertEqual(c.branches(self.s)['branches'],[])
         self.assertEqual([i['id'] for i in self.s.plan(day)['items']],['base','added'])
+
+    def test_wake_schedule_uses_sleep_end_and_merges_midnight(self):
+        from datetime import datetime
+        from server.server import KST
+        at=int(datetime(2026,12,7,20,tzinfo=KST).timestamp())
+        self.s.save_plan('2026-12-07',[dict(title='취침 준비',start=1320,end=1380),dict(title='수면',start=1380,end=1440)],False)
+        self.s.save_plan('2026-12-08',[dict(title='수면',start=0,end=420),dict(title='공부',start=420,end=480)],False)
+        due=int(datetime(2026,12,8,7,tzinfo=KST).timestamp())
+        result=self.s.wake_schedule(at)
+        self.assertEqual(result['items'],[dict(start=at+3*3600,end=due)])
+        self.assertEqual(self.s.wake_schedule(due)['items'][0]['end'],due)
+        self.assertEqual(self.s.wake_schedule(due+121)['items'],[])
+        self.s.save_plan('2026-12-08',[dict(title='수면',start=0,end=480)],False)
+        self.assertEqual(self.s.wake_schedule(at)['items'][0]['end'],due+3600)
+    def test_wake_schedule_active_sets_replacement_and_disable(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        at=int(datetime(2026,12,7,23,tzinfo=KST).timestamp())
+        src=Store(Path(self.tmp.name)/'wake-source')
+        src.save_block('기타','수면',at,8*3600,'once')
+        branch=c.stage_calendar(self.s,'json',c.export_calendar(src,'json')['content'],'시험')
+        self.assertEqual(self.s.wake_schedule(at)['items'],[])
+        c.configure_set(self.s,branch['id'],True,branch['first_day'],branch['last_day'])
+        self.assertEqual(self.s.wake_schedule(at)['items'][0]['end'],at+8*3600)
+        other=Store(Path(self.tmp.name)/'wake-replacement')
+        other.save_block('기타','취침',at,7*3600,'once')
+        c.replace_set(self.s,branch['id'],'json',c.export_calendar(other,'json')['content'])
+        self.assertEqual(self.s.wake_schedule(at)['items'][0]['end'],at+7*3600)
+        c.configure_set(self.s,branch['id'],False,branch['first_day'],branch['last_day'])
+        self.assertEqual(self.s.wake_schedule(at)['items'],[])

@@ -23,6 +23,7 @@ public class WakeActivity extends Activity {
     private Button clock,pick,save,preview,defaultTone;
     private CheckBox[] days=new CheckBox[7];
     private CheckBox once;
+    private Switch linked;
     private SeekBar volume;
     private TextView state,fileLabel,volumeLabel;
     private boolean importing;
@@ -42,8 +43,12 @@ public class WakeActivity extends Activity {
         }
         label(root,"기상 알람",26);
         button(root,"뒤로").setOnClickListener(v->finish());
-        label(root,"본폰에서 독립적으로 작동하는 알람 1개입니다. 기기 현지 시간 기준으로 예약합니다. 서버와 Tailscale은 필요하지 않습니다.",16);
+        label(root,"수면 일정 종료에 맞춰 자동 예약하거나 기존 수동 알람을 사용할 수 있습니다. 일정 연동 시 Main과 활성 세트의 수면·취침 일정을 확인합니다.",16);
         state=label(root,"",17);
+        linked=new Switch(this);linked.setText("수면 일정 종료 시 자동 알람");linked.setChecked(ScheduleWake.enabled(this));RoutineUi.append(root,linked,4,6);
+        linked.setOnCheckedChangeListener((v,on)->{ScheduleWake.setEnabled(this,on);if(on){SharedPreferences cfg=getSharedPreferences("config",MODE_PRIVATE);if(!cfg.getString("address","").isEmpty()&&!cfg.getString("token","").isEmpty()){cfg.edit().putBoolean("reception_requested",true).apply();ReceptionRestore.startIfRequested(this);}}render();});
+        button(root,"수면 일정 지금 동기화").setOnClickListener(v->{if(ScheduleWake.enabled(this))ScheduleWake.refresh(this);});
+        label(root,"수면, 취침, 취침 시간, 잠자기, sleep 등 정확히 일치하는 제목 또는 마지막 테마만 인식합니다. 취침 준비는 제외합니다. 자정을 넘겨 이어지는 수면은 마지막 종료 시각에 울립니다.",14);
         clock=button(root,"");showClock();
         clock.setOnClickListener(v->new TimePickerDialog(this,(d,h,m)->{hour=h;minute=m;showClock();},hour,minute,true).show());
         once=new CheckBox(this);once.setText("한 번만 울리기");root.addView(once);
@@ -72,6 +77,7 @@ public class WakeActivity extends Activity {
             public void onStopTrackingTouch(SeekBar b){}
         });
         volumeLabel.setText("앱 재생 음량: "+(volume.getProgress()+10)+"% (기기 알람 음량 기준)");
+        button(root,"음량 설정 저장").setOnClickListener(v->{prefs.edit().putInt("volume",volume.getProgress()+10).apply();message("음량 저장 완료");});
         preview=button(root,"15초 미리듣기");preview.setOnClickListener(v->{
             if(importing)return;if(!WakeAlarm.notifications(this)){requestNotifications();return;}
             prefs.edit().putInt("volume",volume.getProgress()+10).commit();
@@ -89,7 +95,7 @@ public class WakeActivity extends Activity {
         button(root,"알림 권한 설정").setOnClickListener(v->requestNotifications());
         save=button(root,"알람 저장 및 예약");save.setOnClickListener(v->schedule());
         button(root,"예약 끄기 및 재생 종료").setOnClickListener(v->{
-            WakeAlarm.disable(this);stopService(new Intent(this,WakeSoundService.class));prefs.edit().putString("play_status","사용자 종료").apply();render();
+            if(ScheduleWake.enabled(this))linked.setChecked(false);WakeAlarm.disable(this);stopService(new Intent(this,WakeSoundService.class));prefs.edit().putString("play_status","사용자 종료").apply();render();
         });
         label(root,"알람은 최대 5분 재생됩니다. 알람 볼륨을 적절히 설정하고 미리듣기로 확인하세요. 무음·방해금지·통화·권한·기기 정책에 따라 재생되지 않을 수 있습니다. 실제 기상용으로 사용하기 전 기본 시계 알람도 함께 설정하세요.",15);
         render();
@@ -106,7 +112,7 @@ public class WakeActivity extends Activity {
         }
     }
     private void schedule(){
-        if(importing)return;
+        if(importing||ScheduleWake.enabled(this))return;
         if(!WakeAlarm.exact(this)){message("정확한 알람 권한을 먼저 허용하세요.");return;}
         if(!WakeAlarm.notifications(this)){requestNotifications();return;}
         int mask=0;for(int i=0;i<7;i++)if(days[i].isChecked())mask|=1<<i;
@@ -147,13 +153,15 @@ public class WakeActivity extends Activity {
     }
     private void render(){
         boolean enabled=prefs.getBoolean("enabled",false);long next=prefs.getLong("next",0);
-        state.setText("정확한 알람: "+(WakeAlarm.exact(this)?"허용":"미허용")+"\n알림: "+(WakeAlarm.notifications(this)?"허용":"미허용")
+        boolean automatic=ScheduleWake.enabled(this);long autoNext=prefs.getLong("linked_next",0),synced=prefs.getLong("linked_sync",0);
+        if(automatic){state.setText("정확한 알람: "+(WakeAlarm.exact(this)?"허용":"미허용")+"\n알림: "+(WakeAlarm.notifications(this)?"허용":"미허용")+"\n"+prefs.getString("linked_status","일정 확인 대기")+(autoNext>System.currentTimeMillis()?"\n다음 기상: "+DateFormat.getDateTimeInstance().format(new Date(autoNext)):"")+(synced>0?"\n마지막 동기화: "+DateFormat.getDateTimeInstance().format(new Date(synced)):"")+"\n재생: "+prefs.getString("play_status","대기"));}
+        else state.setText("정확한 알람: "+(WakeAlarm.exact(this)?"허용":"미허용")+"\n알림: "+(WakeAlarm.notifications(this)?"허용":"미허용")
             +"\n예약: "+(enabled?prefs.getString("schedule_status","확인 필요"):"꺼짐")
             +(enabled&&WakeAlarm.exact(this)&&next>System.currentTimeMillis()?"\n다음 알람: "+DateFormat.getDateTimeInstance().format(new Date(next)):"")
             +"\n재생 상태: "+prefs.getString("play_status","대기"));
         fileLabel.setText(importing?"음악 파일 저장 중…":prefs.getBoolean("custom_audio",false)?prefs.getString("audio_name","선택한 음악"):"기본 알람음");
-        pick.setEnabled(!importing);save.setEnabled(!importing);preview.setEnabled(!importing);defaultTone.setEnabled(!importing);
+        pick.setEnabled(!importing);save.setEnabled(!importing&&!automatic);clock.setEnabled(!automatic);once.setEnabled(!automatic);for(CheckBox day:days)day.setEnabled(!automatic&&!once.isChecked());preview.setEnabled(!importing);defaultTone.setEnabled(!importing);
     }
-    @Override protected void onResume(){super.onResume();main.removeCallbacks(update);main.post(update);}
+    @Override protected void onResume(){super.onResume();if(ScheduleWake.enabled(this)){ScheduleWake.restore(this);ScheduleWake.refresh(this);}main.removeCallbacks(update);main.post(update);}
     @Override protected void onPause(){main.removeCallbacks(update);super.onPause();}
 }

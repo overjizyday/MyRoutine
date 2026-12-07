@@ -25,7 +25,7 @@ final class WakeAlarm {
     }
     static boolean schedule(Context c){
         SharedPreferences p=prefs(c);cancelPending(c);
-        if(!p.getBoolean("enabled",false))return false;
+        if(ScheduleWake.enabled(c)||!p.getBoolean("enabled",false))return false;
         if(!exact(c)){p.edit().putLong("next",0).putString("schedule_status","정확한 알람 권한 필요").commit();return false;}
         long now=System.currentTimeMillis();
         try{

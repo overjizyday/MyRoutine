@@ -100,7 +100,7 @@ final class SettingsSync {
             if(focusChanged)fe.putLong("revision",focus.getLong("revision",0)+1).putLong("deadline",0).putLong("end_at",0);
             fe.apply();we.apply();ce.apply();
             meta.edit().putString("baseline:"+id,response.toString()).putLong("last_success",System.currentTimeMillis()).apply();
-            if(wakeChanged){if(wake.getBoolean("enabled",false))WakeAlarm.schedule(app);else WakeAlarm.cancelPending(app);}
+            if(wakeChanged){if(ScheduleWake.enabled(app))WakeAlarm.cancelPending(app);else if(wake.getBoolean("enabled",false))WakeAlarm.schedule(app);else WakeAlarm.cancelPending(app);}
             if(deadlineChanged)DeadlineWidget.renderAll(app);
         }catch(Exception e){Log.w("RoutineSettings","Settings restore failed: "+e.getClass().getSimpleName());}
         finally{applying=false;running=false;if(again){again=false;request();}}

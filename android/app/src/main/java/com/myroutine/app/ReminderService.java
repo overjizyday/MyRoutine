@@ -72,7 +72,9 @@ public class ReminderService extends Service {
             fp.edit().putString("plan_reminded",day).apply();
         }catch(Exception ignored){}
     }
+    private long lastWakePoll;
     private void poll(){if(!running)return;try{
+        long elapsed=SystemClock.elapsedRealtime();if(ScheduleWake.enabled(this)&&(lastWakePoll==0||elapsed-lastWakePoll>=30000)){lastWakePoll=elapsed;ScheduleWake.refresh(this);}
         String base=config.getString("address",""), token=config.getString("token","");NotificationManager nm=getSystemService(NotificationManager.class);
 
         try{JSONObject latest=Api.request(this,base,token,"/api/current",null);if(base.equals(config.getString("address",""))&&token.equals(config.getString("token",""))){currentChecked=SystemClock.elapsedRealtime();currentIdentity=DeadlineCache.identity(this);currentSchedule=latest;}}catch(Exception e){currentSchedule=null;}
