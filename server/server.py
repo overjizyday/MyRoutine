@@ -453,8 +453,7 @@ class Store:
             if not isinstance(m,dict): raise ValueError('매크로 형식')
             title,theme,start,duration,habit=(m.get(k) for k in ('title','theme','start','duration','habit'))
             if not isinstance(title,str) or not title.strip() or len(title)>100 or not isinstance(theme,str) or len(theme)>40 or type(start) is not int or type(duration) is not int or not 0<=start<1440 or not 1<=duration<=1440 or start+duration>1440 or habit not in ('',*self.HABITS): raise ValueError('매크로 이름, 기본 시각, 길이 확인 (자정 이내)')
-            description=calendar_io.description_text(item.get('description',prior.get(uid,{}).get('description','')))
-            clean.append(dict(description=description,title=title.strip(),theme=theme,start=start,duration=duration,habit=habit))
+            clean.append(dict(title=title.strip(),theme=theme,start=start,duration=duration,habit=habit))
         self.put_setting('macros',clean)
         return clean
     def save_habits(self,values):
@@ -542,7 +541,8 @@ class Store:
             lock=item.get('lock',defaults.get('lock',False)); photo=item.get('photo',defaults.get('photo',False)); completed=item.get('completed',False)
             if any(type(x) is not bool for x in (lock,photo,completed)): raise ValueError('일정 옵션 확인')
             completed=completed or bool(prior.get(uid,{}).get('completed'))
-            clean.append(dict(title=title.strip(),start=start,end=end,kind=kind,id=uid,theme=theme,habit=habit if kind=='normal' else '',lock=lock if kind=='normal' else False,photo=photo if kind=='normal' else False,completed=completed if kind=='normal' else False))
+            description=calendar_io.description_text(item.get('description',prior.get(uid,{}).get('description','')))
+            clean.append(dict(description=description,title=title.strip(),start=start,end=end,kind=kind,id=uid,theme=theme,habit=habit if kind=='normal' else '',lock=lock if kind=='normal' else False,photo=photo if kind=='normal' else False,completed=completed if kind=='normal' else False))
         coverage,_=self.plan_coverage(day,clean)
         missing=[h['title'] for h in self.habit_status(day) if h['state']=='required' and not any(i['habit']==h['id'] and i['kind']=='normal' for i in clean)]
         if confirmed and not exception.strip():

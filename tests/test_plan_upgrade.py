@@ -445,3 +445,20 @@ class PlanUpgradeTests(unittest.TestCase):
         c.import_calendar(other,'json',json.dumps(old))
         self.assertEqual(other.blocks()['blocks'][0]['description'],'')
         self.assertEqual(other.plan(day)['items'][0]['description'],'')
+
+    def test_description_migrates_preexisting_sqlite_and_ics(self):
+        from server import calendar_io as c
+        path=Path(self.tmp.name)/'pre-description'
+        old=Store(path)
+        bid=old.save_block('공부','기존',1764547200,3600,'once')
+        with old.db() as db:db.execute('ALTER TABLE time_blocks DROP COLUMN description')
+        migrated=Store(path)
+        self.assertEqual(migrated.blocks()['blocks'][0]['description'],'')
+        desc='  # 학습\n'+chr(92)+'frac{x}{y}\n\n  '
+        migrated.save_block('공부','기존',1764547200,3600,'once',block_id=bid,description=desc)
+        other=Store(Path(self.tmp.name)/'ics-desc')
+        c.import_calendar(other,'ics',c.export_calendar(migrated,'ics')['content'])
+        self.assertEqual(other.blocks()['blocks'][0]['description'],desc)
+        migrated.save_plan('2026-12-01',[dict(id='same',title='기존',start=0,end=60,description=desc)],False)
+        migrated.save_plan('2026-12-01',[dict(id='same',title='수정',start=0,end=60)],False)
+        self.assertEqual(migrated.plan('2026-12-01')['items'][0]['description'],desc)
