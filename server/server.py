@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.11.2'
+VERSION = '0.11.3'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -328,9 +328,12 @@ class Store:
                 due=item['next_at']; step=item['period']
                 if step: due+=max(0,(lo-due+step-1)//step)*step
                 if lo<=due<hi: add('reminder',item['id'],item['title'],'기존 알림',due,due)
-        for i,p in enumerate(self.plan(day)['items']):
-            if p['kind']!='free':
-                add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',lo+p['start']*60,lo+p['end']*60,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False),habit=p.get('habit',''),description=p.get('description',''))
+        owners=[(day,lo)]
+        if d>date(1970,1,1):owners.insert(0,((d-timedelta(days=1)).isoformat(),lo-86400))
+        for owner,anchor in owners:
+            for p in self.plan(owner)['items']:
+                if p['kind']=='free' or (owner!=day and (p['kind']!='normal' or p['end']<=1440)):continue
+                add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',anchor+p['start']*60,anchor+p['end']*60,plan_day=owner,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False),habit=p.get('habit',''),description=p.get('description',''))
         rows.extend(calendar_io.set_rows(self,day,rows))
         # Completion is per occurrence, not per repeating schedule. Plan IDs are stable across time edits.
         with self.db() as db:
@@ -351,7 +354,7 @@ class Store:
         return {'day':day,'items':sorted(visible,key=lambda r:(not r.get('all_day',False),r['start'],r['end'],r['title'])),'server_time':int(time.time())}
     @staticmethod
     def completion_key(row,day_start):
-        return row['source']+':'+row['id']+':'+str(day_start if row['source']=='plan' else row['start'])
+        return row['source']+':'+row['id']+':'+str(calendar_io.midnight(date.fromisoformat(row['plan_day'])) if row['source']=='plan' and row.get('plan_day') else day_start if row['source']=='plan' else row['start'])
     def complete_occurrence(self,day,key):
         self.plan_date(day)
         if not isinstance(key,str) or len(key)>180: raise ValueError('일정 식별자 확인')
@@ -363,11 +366,12 @@ class Store:
         stamp=int(time.time())
         if row['start']>stamp: raise ValueError('시작 전 일정은 완료할 수 없습니다')
         requires=bool(row.get('photo'))
+        if row['source']=='plan':day=row.get('plan_day',day)
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('INSERT OR IGNORE INTO occurrence_completions(key,day,snapshot,completed_at,requires_photo) VALUES(?,?,?,?,?)',
                        (key,day,json.dumps(row,ensure_ascii=False),stamp,int(requires)))
-            if row['source']=='plan':
+            if row['source']=='plan' and not row.get('set_id'):
                 plan=db.execute('SELECT items FROM daily_plans WHERE day=?',(day,)).fetchone()
                 if plan:
                     items=json.loads(plan['items'])
@@ -487,6 +491,9 @@ class Store:
         d=self.plan_date(day); lo=int(datetime.combine(d,datetime.min.time(),KST).timestamp()); hi=lo+86400
         spans=[(i['start'],i['end']) for i in items if i.get('kind','normal')=='normal']
         with self.db() as db:
+            previous=db.execute('SELECT items FROM daily_plans WHERE day=?',((d-timedelta(days=1)).isoformat(),)).fetchone()
+            if previous:
+                spans.extend((0,i['end']-1440) for i in json.loads(previous['items']) if i.get('kind','normal')=='normal' and i['end']>1440)
             for b in db.execute('SELECT * FROM time_blocks'):
                 for start in self.block_starts(b,lo-b['duration']+1,hi): spans.append((max(0,(start-lo)//60),min(1440,(min(start+b['duration'],calendar_io.block_bounds(b)[1])-lo)//60)))
             for c in db.execute('SELECT * FROM timetable'):
@@ -534,7 +541,10 @@ class Store:
             if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
             if kind not in ('normal','free','all_day'): raise ValueError('종류 확인')
             if kind=='all_day': start=end=0
-            elif type(start) is not int or type(end) is not int or not 0<=start<end<=1440: raise ValueError('시작/종료 시간 확인')
+            else:
+                if type(start) is not int or type(end) is not int or not 0<=start<1440 or not 0<=end<=2879:raise ValueError('시작/종료 시간 확인')
+                if kind=='normal' and end<start:end+=1440
+                if not start<end<=start+1440 or (kind=='free' and end>1440):raise ValueError('종료 시간 확인 (최대 24시간)')
             theme=item.get('theme',''); habit=item.get('habit',''); uid=item.get('id') or uuid.uuid4().hex
             if not isinstance(theme,str) or len(theme)>40 or habit not in ('',*self.HABITS) or not isinstance(uid,str) or len(uid)>64 or not uid.isalnum() or uid in seen_ids: raise ValueError('일정 테마, 반복 또는 ID 확인')
             seen_ids.add(uid); defaults=self.theme_options(theme)
@@ -588,10 +598,15 @@ class Store:
             if not free and end>now:
                 night={'id':'night:'+start_day.isoformat(),'title':'취침 시간','occurrence_start':start,'occurrence_end':end}
         lo=int(datetime.combine(today,datetime.min.time(),KST).timestamp()); planned=None
-        for item in current['items']:
-            if item.get('kind')=='normal' and not item.get('completed') and item.get('lock') is True and item['start']<=minute<item['end']:
-                planned=dict(id='plan:'+item['id'],theme=item.get('theme',''),title=item['title'],description=item.get('description',''),occurrence_start=lo+item['start']*60,occurrence_end=lo+item['end']*60)
-                break
+        candidates=[(current,lo)]
+        if today>date(1970,1,1):candidates.insert(0,(self.plan((today-timedelta(days=1)).isoformat()),lo-86400))
+        for plan,anchor in candidates:
+            for item in plan['items']:
+                start=anchor+item['start']*60;end=anchor+item['end']*60
+                if item.get('kind')=='normal' and not item.get('completed') and item.get('lock') is True and start<=now<end:
+                    planned=dict(id='plan:'+item['id'],theme=item.get('theme',''),title=item['title'],description=item.get('description',''),occurrence_start=start,occurrence_end=end)
+                    break
+            if planned:break
         return {'today':current,'tomorrow':tomorrow,'needs_plan':minute>=1320 and not tomorrow['confirmed'],'free_now':bool(free),'night':night,'planned_focus':planned,'server_time':now}
     def blocks(self,now=None):
         now=int(time.time()) if now is None else now

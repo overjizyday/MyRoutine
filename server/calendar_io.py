@@ -275,7 +275,10 @@ def calendar_bounds(data):
             finish=start+timedelta(days=b['duration']//86400-1)
         else:finish=datetime.fromtimestamp(b['start_at']+b['duration']-1,KST).date()
         starts.append(start.isoformat());ends.append(finish.isoformat())
-    starts.extend(p['day'] for p in data['plans']);ends.extend(p['day'] for p in data['plans'])
+    for p in data['plans']:
+        starts.append(p['day'])
+        last=max((i['end'] for i in p['items'] if i['kind']=='normal'),default=0)
+        ends.append((date.fromisoformat(p['day'])+timedelta(days=1 if last>1440 else 0)).isoformat())
     starts.extend(c['first_date'] for c in data['classes']);ends.extend(c['last_date'] for c in data['classes'])
     return min(starts),max(ends)
 
@@ -477,15 +480,15 @@ def set_rows(store,day,base_rows=()):
     # Main stays authoritative for identical IDs; exact duplicate occurrences are also suppressed.
     with store.db() as db:
         base_ids={'block':{r[0] for r in db.execute('SELECT id FROM time_blocks')},'class':{r[0] for r in db.execute('SELECT id FROM timetable')}}
-        p=db.execute('SELECT items FROM daily_plans WHERE day=?',(day,)).fetchone()
-        base_ids['plan']={i.get('id') for i in json.loads(p[0])} if p else set()
+        plan_ids={r['day']:{i.get('id') for i in json.loads(r['items'])} for r in db.execute('SELECT day,items FROM daily_plans WHERE day IN (?,?)',(day,(d-timedelta(days=1)).isoformat()))}
     signatures={(x['title'],x['start'],x['end'],bool(x.get('all_day'))) for x in base_rows}
     seen=set();rows=[]
     for meta,data in enabled:
         bid=meta['id'];lower=midnight(date.fromisoformat(meta['first_day'])) if meta['first_day'] else 0
         upper=midnight(date.fromisoformat(meta['last_day'])+timedelta(days=1)) if meta['last_day'] else 2**63-1
         def add(source,original,title,theme,start,end,**extra):
-            if original in base_ids.get(source,set()) or (source,original,start) in seen:return
+            owner=extra.get('plan_day',day)
+            if original in (plan_ids.get(owner,set()) if source=='plan' else base_ids.get(source,set())) or (source,original,start) in seen:return
             if not extra.get('all_day') and (start<lower or start>=upper):return
             if not extra.get('all_day'):end=min(end,upper)
             signature=(title,start,end,bool(extra.get('all_day')))
@@ -506,10 +509,12 @@ def set_rows(store,day,base_rows=()):
             if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
                 add('class',c['id'],c['title'],'공부 / 수업',lo+c['start_min']*60,lo+c['end_min']*60,professor=c['professor'],location=c['location'],memo=c['memo'],skipped=(c['id'],day) in exceptions)
         for p in data['plans']:
-            if p['day']!=day:continue
+            owner=date.fromisoformat(p['day'])
+            if owner not in (d,d-timedelta(days=1)):continue
+            anchor=midnight(owner)
             for i in p['items']:
-                if i['kind']=='free':continue
-                add('plan',i['id'],i['title'],i.get('theme') or '하루 계획',lo+i['start']*60,lo+i['end']*60,all_day=i['kind']=='all_day',lock=i.get('lock',False),photo=i.get('photo',False),completed=i.get('completed',False),habit=i.get('habit',''),description=i.get('description',''))
+                if i['kind']=='free' or (owner!=d and (i['kind']!='normal' or i['end']<=1440)):continue
+                add('plan',i['id'],i['title'],i.get('theme') or '하루 계획',anchor+i['start']*60,anchor+i['end']*60,plan_day=p['day'],all_day=i['kind']=='all_day',lock=i.get('lock',False),photo=i.get('photo',False),completed=i.get('completed',False),habit=i.get('habit',''),description=i.get('description',''))
     return rows
 
 def set_dday_blocks(store,day):
@@ -604,6 +609,9 @@ def finish_set(store,bid,today,now):
             items=json.loads(old['items']) if old else []
             ids={i['id'] for i in items};sigs={(i['title'],i['start'],i['end'],i['kind']) for i in items}
             for i in p['items']:
+                i=dict(i)
+                if i['kind']=='normal':i['end']=min(i['end'],(last-date.fromisoformat(day)).days*1440+1440)
+                if i['kind']=='normal' and i['end']<=i['start']:continue
                 sig=(i['title'],i['start'],i['end'],i['kind'])
                 if i['id'] in ids or sig in sigs:continue
                 # Retain the full original plan, even if more than the editor's normal 40 items.

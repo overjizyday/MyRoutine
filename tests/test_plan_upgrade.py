@@ -462,3 +462,45 @@ class PlanUpgradeTests(unittest.TestCase):
         migrated.save_plan('2026-12-01',[dict(id='same',title='기존',start=0,end=60,description=desc)],False)
         migrated.save_plan('2026-12-01',[dict(id='same',title='수정',start=0,end=60)],False)
         self.assertEqual(migrated.plan('2026-12-01')['items'][0]['description'],desc)
+
+    def test_overnight_plan_single_identity_and_coverage(self):
+        from datetime import datetime
+        from server.server import KST
+        day='2025-01-02';following='2025-01-03'
+        self.s.save_plan(day,[dict(id='sleep',title='수면',start=1380,end=420,lock=True,photo=True,description='기상')],False)
+        self.assertEqual(self.s.plan(day)['items'][0]['end'],1860)
+        self.assertEqual(self.s.plan(day)['coverage'],60)
+        self.assertEqual(self.s.plan(following)['coverage'],420)
+        first=self.s.agenda(day)['items'][0];second=self.s.agenda(following)['items'][0]
+        self.assertEqual(first['completion_key'],second['completion_key'])
+        self.assertEqual(first['end']-first['start'],8*3600)
+        at=int(datetime(2025,1,3,1,tzinfo=KST).timestamp())
+        self.assertEqual(self.s.current_schedule(at)['active']['id'],'sleep')
+        self.assertEqual(self.s.focus_state(at)['plan_status']['planned_focus']['id'],'plan:sleep')
+        self.assertEqual(self.s.wake_schedule(at)['items'][0]['end'],first['end'])
+        self.assertTrue(self.s.complete_occurrence(following,second['completion_key'])['photo_pending'])
+        self.assertTrue(self.s.plan(day)['items'][0]['completed'])
+        self.assertEqual(self.s.review(day)['items'][0]['description'],'기상')
+        self.assertIsNone(self.s.focus_state(at)['plan_status']['planned_focus'])
+        with self.assertRaises(ValueError):self.s.save_plan(day,[dict(title='too long',start=60,end=1501)],False)
+        with self.assertRaises(ValueError):self.s.save_plan(day,[dict(title='zero',start=60,end=60)],False)
+    def test_overnight_plan_set_roundtrip_and_finish(self):
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        day='2025-01-02';following='2025-01-03'
+        src=Store(Path(self.tmp.name)/'overnight')
+        src.save_plan(day,[dict(id='sleep',title='수면',start=1380,end=1860,lock=True)],False)
+        branch=c.stage_calendar(self.s,'json',c.export_calendar(src,'json')['content'],'시험')
+        self.assertEqual(branch['last_day'],following)
+        c.configure_set(self.s,branch['id'],True,day,following)
+        a=self.s.agenda(day)['items'][0];b=self.s.agenda(following)['items'][0]
+        self.assertEqual(a['completion_key'],b['completion_key'])
+        self.assertEqual(self.s.plan(following)['coverage'],420)
+        at=int(datetime(2025,1,3,1,tzinfo=KST).timestamp())
+        self.assertEqual(self.s.focus_state(at)['active_blocks'][0]['id'],'sleep')
+        self.assertEqual(self.s.wake_schedule(at)['items'][0]['end'],a['end'])
+        c.finish_sets(self.s,at+86400)
+        self.assertEqual(c.branches(self.s)['branches'],[])
+        self.assertEqual(self.s.agenda(following)['items'][0]['completion_key'],a['completion_key'])
+        self.assertEqual(self.s.plan(day)['items'][0]['end'],1860)
