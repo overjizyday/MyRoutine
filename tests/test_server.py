@@ -6,6 +6,12 @@ class StoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.path=Path(self.tmp.name)/'db'; self.s=Store(self.path)
     def tearDown(self): self.tmp.cleanup()
+    def test_pending_exposes_schedule_origin(self):
+        bid=self.s.save_block('공부','일정',100,120,'once')
+        sid=self.s.add('독립 알림','메모',100)
+        rows=self.s.pending(100)
+        self.assertEqual({r['schedule_id'] for r in rows},{'block:'+bid,sid})
+        self.assertEqual(next(r for r in rows if r['schedule_id']=='block:'+bid)['body'],'공부 · 일정 시작')
     def test_one_time_and_ack(self):
         self.s.add('테스트','한글',100); self.assertEqual(self.s.pending(99),[]); e=self.s.pending(100)[0]; self.assertEqual(e['body'],'한글');self.assertEqual(self.s.pending(101)[0]['id'],e['id']);self.assertTrue(self.s.acknowledge(e['id']));self.assertEqual(self.s.pending(102),[]);self.assertTrue(self.s.acknowledge(e['id']))
     def test_recurring(self):

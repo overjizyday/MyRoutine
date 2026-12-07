@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.11.4'
+VERSION = '0.11.5'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -805,7 +805,7 @@ class Store:
         now=int(time.time()) if now is None else now
         self.tick(now)
         with self.db() as db:
-            return [dict(r) for r in db.execute('SELECT id,title,body,due FROM deliveries WHERE ack IS NULL AND due BETWEEN ? AND ? ORDER BY due,id LIMIT 50',(now-EXPIRY,now))]
+            return [dict(r) for r in db.execute('SELECT id,schedule_id,title,body,due FROM deliveries WHERE ack IS NULL AND due BETWEEN ? AND ? ORDER BY due,id LIMIT 50',(now-EXPIRY,now))]
     def acknowledge(self, eid):
         with self.db() as db:
             return db.execute('UPDATE deliveries SET ack=COALESCE(ack,?) WHERE id=?',(int(time.time()),eid)).rowcount>0

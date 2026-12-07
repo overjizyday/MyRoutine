@@ -20,7 +20,8 @@ final class FocusOverlay {
     private final SharedPreferences prefs;
     private final WindowManager windows;
     private View panel;
-    private TextView remaining;
+    private TextView remaining,scheduleTitle,scheduleTheme;
+    private Button descriptionButton;
     private String foreground="",shown="",diagnostic="";
     private long lastEvent,lastQuery,lastQueryElapsed,lastPackages,launchGraceUntil;
     private final Set<String> launchable=new HashSet<>(),essential=new HashSet<>(),homes=new HashSet<>();
@@ -116,6 +117,7 @@ final class FocusOverlay {
                 hide("집중 화면 갱신");show(foreground,allowed);
             }
             state(homes.contains(foreground)?"집중 홈 표시 중":"집중 안내 표시 중");
+            updateScheduleHeader();
             if(remaining!=null){long seconds=Math.max(0,(end-now+999)/1000);
                 remaining.setText("남은 시간: "+seconds/60+"분 "+seconds%60+"초");}
         }catch(RuntimeException e){reset("오버레이 오류 · "+e.getClass().getSimpleName());}
@@ -130,17 +132,29 @@ final class FocusOverlay {
     private Button button(LinearLayout root,String label,View.OnClickListener click){
         Button b=new Button(context);b.setText(label);RoutineUi.styleButton(b,label);RoutineUi.append(root,b,4,4);b.setOnClickListener(click);return b;
     }
+    private void updateScheduleHeader(){
+        if(scheduleTitle==null)return;
+        String title=prefs.getString("active_title","집중 시간"),theme=prefs.getString("active_theme","");
+        long finish=prefs.getLong("active_finish",0);
+        String subtitle=theme+(finish>0?(theme.isEmpty()?"":" · ")+java.time.Instant.ofEpochSecond(finish).atZone(DeadlineDay.KST).format(java.time.format.DateTimeFormatter.ofPattern("M/d HH:mm"))+" 종료":"");
+        if(!title.contentEquals(scheduleTitle.getText()))scheduleTitle.setText(title);
+        if(!subtitle.contentEquals(scheduleTheme.getText()))scheduleTheme.setText(subtitle);
+        scheduleTheme.setVisibility(subtitle.isEmpty()?View.GONE:View.VISIBLE);
+        descriptionButton.setVisibility(prefs.getString("active_description","").isEmpty()?View.GONE:View.VISIBLE);
+    }
     private void show(String pkg,Set<String> allowed){
         LinearLayout layout=new LinearLayout(context);layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER_HORIZONTAL);int pad=(int)(24*context.getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);layout.setBackgroundColor(Color.rgb(23,45,42));layout.setClickable(true);
-        TextView title=new TextView(context);title.setText("집중 시간");title.setTextSize(30);title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));title.setTextColor(Color.WHITE);
-        title.setGravity(Gravity.CENTER);layout.addView(title);
-        TextView note=new TextView(context);note.setText("MYROUTINE  /  허용 앱 실행");
+        TextView note=new TextView(context);note.setText("MYROUTINE  /  현재 집중 일정");
         note.setTextSize(16);note.setTextColor(Color.WHITE);note.setGravity(Gravity.CENTER);layout.addView(note);
-        remaining=new TextView(context);remaining.setTextSize(30);remaining.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));remaining.setTextColor(Color.WHITE);RoutineUi.append(layout,remaining,14,18);remaining.setGravity(Gravity.CENTER);
+        scheduleTitle=new TextView(context);scheduleTitle.setTextSize(25);scheduleTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));scheduleTitle.setTextColor(Color.WHITE);scheduleTitle.setGravity(Gravity.CENTER);scheduleTitle.setMaxLines(2);scheduleTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);RoutineUi.append(layout,scheduleTitle,8,4);
+        scheduleTheme=new TextView(context);scheduleTheme.setTextColor(Color.LTGRAY);scheduleTheme.setTextSize(14);scheduleTheme.setGravity(Gravity.CENTER);scheduleTheme.setMaxLines(2);layout.addView(scheduleTheme);
+        remaining=new TextView(context);remaining.setTextSize(30);remaining.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));remaining.setTextColor(Color.WHITE);RoutineUi.append(layout,remaining,6,8);remaining.setGravity(Gravity.CENTER);
         ScrollView scroll=new ScrollView(context);LinearLayout apps=new LinearLayout(context);
         apps.setOrientation(LinearLayout.VERTICAL);scroll.addView(apps);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        descriptionButton=button(apps,"현재 일정 설명 보기 / 전체 복사",v->{long now=SystemClock.elapsedRealtime();if(prefs.getBoolean("enabled",false)&&prefs.getLong("deadline",0)>now&&prefs.getLong("end_at",0)>now)open(new Intent(context,FocusActivity.class).putExtra("show_description",true));});
+        updateScheduleHeader();
         PackageManager pm=context.getPackageManager();
         TreeMap<String,Intent> shortcuts=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for(String id:allowed){
@@ -169,7 +183,7 @@ final class FocusOverlay {
         windows.addView(layout,params);panel=layout;shown=pkg;shownAllowed=new HashSet<>(allowed);
     }
     private void hide(String reason){
-        View old=panel;panel=null;remaining=null;shown="";shownAllowed=Collections.emptySet();
+        View old=panel;panel=null;remaining=null;scheduleTitle=null;scheduleTheme=null;descriptionButton=null;shown="";shownAllowed=Collections.emptySet();
         if(old!=null){
             prefs.edit().putString("overlay_last_release",reason).apply();
             try{windows.removeViewImmediate(old);}catch(RuntimeException ignored){}

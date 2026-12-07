@@ -35,7 +35,7 @@ public class FocusActivity extends Activity {
         label(root,"집중 모드",24);
         button(root,"뒤로").setOnClickListener(v->finish());
         label(root,"자동 집중 스위치를 한 번 켜고 권한을 허용하면 매 일정마다 시작할 필요가 없습니다. 설정은 이 기기에 유지되며 서버 동기화로 변경되지 않습니다. 집중 옵션이 켜진 일정만 적용합니다. 기존 옵션이 비어 있으면 아래 테마를 사용합니다. 수동 해제는 언제든 가능합니다.",16);
-        state=label(root,"",18);description=button(root,"현재 집중 일정 설명 / 전체 복사");description.setOnClickListener(v->{long now=SystemClock.elapsedRealtime();if(prefs.getBoolean("enabled",false)&&prefs.getLong("deadline",0)>now)DescriptionUi.show(this,prefs.getString("active_title","집중 일정"),prefs.getString("active_description",""));});
+        state=label(root,"",18);description=button(root,"현재 집중 일정 설명 / 전체 복사");description.setOnClickListener(v->openCurrentDescription());
         theme=new EditText(this);theme.setSingleLine(true);theme.setHint("기존 일정용 테마 (예: 공부)");
         theme.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
         theme.setText(prefs.getString("theme","공부"));RoutineUi.field(theme);RoutineUi.append(root,theme,4,6);
@@ -64,6 +64,11 @@ public class FocusActivity extends Activity {
         button(root,"사용 정보 접근 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         button(root,"다른 앱 위에 표시 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
         label(root,"사용 정보는 전면 앱 확인에만 사용하고 저장하거나 서버에 전송하지 않습니다. 운영체제에서 오버레이를 제한할 수 있으며 앱 전환 감지 지연이 있을 수 있습니다.",15);
+    }
+    private void openCurrentDescription(){
+        long now=SystemClock.elapsedRealtime();
+        if(prefs.getBoolean("enabled",false)&&prefs.getLong("deadline",0)>now&&prefs.getLong("end_at",0)>now)DescriptionUi.show(this,prefs.getString("active_title","집중 일정"),prefs.getString("active_description",""));
+        else Toast.makeText(this,"현재 집중 일정이 종료되었습니다.",Toast.LENGTH_SHORT).show();
     }
     private void startReception(){
         SharedPreferences config=getSharedPreferences("config",MODE_PRIVATE);
@@ -120,6 +125,6 @@ public class FocusActivity extends Activity {
         boolean usage=FocusOverlay.usageGranted(this),overlay=Settings.canDrawOverlays(this);
         permissions.setText("방해금지 접근: "+(FocusDnd.granted(this)?"허용":"미허용 / Android 10 이상 필요")+"\n방해금지: "+prefs.getString("dnd_status","대기")+"\n사용 정보 접근: "+(usage?"허용":"미허용")+"\n다른 앱 위에 표시: "+(overlay?"허용":"미허용")+"\n앱 제한: "+(enabled&&usage&&overlay?"집중 시간 자동 적용":"꺼짐 / 권한 필요")+"\n현재 상태: "+prefs.getString("overlay_status","확인 대기")+"\n마지막 화면 해제 사유: "+prefs.getString("overlay_last_release","없음"));
     }
-    @Override protected void onResume(){super.onResume();SharedPreferences config=getSharedPreferences("config",MODE_PRIVATE);if(config.getBoolean("reception_requested",false))ReceptionRestore.startIfRequested(this);handler.removeCallbacks(refresh);handler.post(refresh);}
+    @Override protected void onResume(){super.onResume();if(getIntent().getBooleanExtra("show_description",false)){getIntent().removeExtra("show_description");handler.post(()->{if(!isFinishing()&&!isDestroyed())openCurrentDescription();});}SharedPreferences config=getSharedPreferences("config",MODE_PRIVATE);if(config.getBoolean("reception_requested",false))ReceptionRestore.startIfRequested(this);handler.removeCallbacks(refresh);handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
 }

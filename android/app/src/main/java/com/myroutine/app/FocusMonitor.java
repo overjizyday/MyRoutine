@@ -28,25 +28,16 @@ final class FocusMonitor {
         c.getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel(CHANNEL,"집중 모드 시작 및 종료",NotificationManager.IMPORTANCE_DEFAULT));
         settings.edit().remove("last_poll_elapsed").putString("poll_detail","수신 서비스 시작").apply();
+        c.getSystemService(NotificationManager.class).cancel(41);
         publish("집중 모드 대기",0);
     }
     void start(){main.post(loop);}
     private void publish(String status,long deadline){
-        SharedPreferences.Editor e=settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt);if(deadline==0)e.remove("active_description").remove("active_title");e.apply();
-    }
-    private void announce(String title,String body){
-        NotificationManager nm=context.getSystemService(NotificationManager.class);
-        if(!nm.areNotificationsEnabled())return;
-        PendingIntent open=PendingIntent.getActivity(context,41,new Intent(context,FocusActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop=PendingIntent.getService(context,42,new Intent(context,ReminderService.class).setAction("STOP_FOCUS"),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        try{nm.notify(41,new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_bell)
-            .setContentTitle(title).setContentText(body).setContentIntent(open).setAutoCancel(true)
-            .addAction(new Notification.Action.Builder(null,"집중 모드 끄기",stop).build()).build());}
-        catch(SecurityException ignored){}
+        SharedPreferences.Editor e=settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt);if(deadline==0)e.remove("active_description").remove("active_title").remove("active_theme").remove("active_finish");e.apply();
     }
     private void clear(String message,boolean notify){
-        dnd.clear();overlay.idle(message);boolean wasActive=!activeKey.isEmpty(),wasNight=activeKey.startsWith("night:");activeKey="";endAt=0;leaseAt=0;publish(message,0);
-        if(wasActive&&notify&&!wasNight)announce("집중 모드 종료",message);
+        dnd.clear();overlay.idle(message);activeKey="";endAt=0;leaseAt=0;publish(message,0);
+        context.getSystemService(NotificationManager.class).cancel(41);
     }
     void disable(){
         settings.edit().putBoolean("enabled",false).putLong("revision",settings.getLong("revision",0)+1).apply();
@@ -117,9 +108,9 @@ final class FocusMonitor {
                 activeKey=key;endAt=received+remaining*1000;leaseAt=received+25000;
                 if(SystemClock.elapsedRealtime()>=Math.min(endAt,leaseAt)){clear("시간 블록 종료",false);return;}
                 String title=isNight?"취침 시간":block.optString("theme")+" · "+block.optString("title");
-                settings.edit().putString("active_description",block.optString("description","")).putString("active_title",block.optString("title")).apply();
+                settings.edit().putString("active_description",block.optString("description","")).putString("active_title",block.optString("title")).putString("active_theme",block.optString("theme","")).putLong("active_finish",finish).apply();
                 publish("집중 중: "+title,Math.min(endAt,leaseAt));
-                if(changed&&!isNight)announce("집중 모드 시작",title+" · 허용 앱만 사용 · 두 권한 필요");
+                // A single current-schedule notification is maintained by ReminderService.
             });
         });
     }
