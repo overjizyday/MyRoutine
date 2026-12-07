@@ -14,6 +14,7 @@ import java.util.*;
 public class FocusActivity extends Activity {
     private SharedPreferences prefs;
     private TextView state,apps,permissions;
+    private Button description;
     private Switch autoFocus;private boolean rendering;
     private EditText theme;
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -34,7 +35,7 @@ public class FocusActivity extends Activity {
         label(root,"집중 모드",24);
         button(root,"뒤로").setOnClickListener(v->finish());
         label(root,"자동 집중 스위치를 한 번 켜고 권한을 허용하면 매 일정마다 시작할 필요가 없습니다. 설정은 이 기기에 유지되며 서버 동기화로 변경되지 않습니다. 집중 옵션이 켜진 일정만 적용합니다. 기존 옵션이 비어 있으면 아래 테마를 사용합니다. 수동 해제는 언제든 가능합니다.",16);
-        state=label(root,"",18);
+        state=label(root,"",18);description=button(root,"현재 집중 일정 설명 / 전체 복사");description.setOnClickListener(v->{long now=SystemClock.elapsedRealtime();if(prefs.getBoolean("enabled",false)&&prefs.getLong("deadline",0)>now)DescriptionUi.show(this,prefs.getString("active_title","집중 일정"),prefs.getString("active_description",""));});
         theme=new EditText(this);theme.setSingleLine(true);theme.setHint("기존 일정용 테마 (예: 공부)");
         theme.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
         theme.setText(prefs.getString("theme","공부"));RoutineUi.field(theme);RoutineUi.append(root,theme,4,6);
@@ -114,7 +115,7 @@ public class FocusActivity extends Activity {
         text+="\n자동 감시 서비스: "+(alive?"실행 중":"중지 / 재연결 필요");
         text+="\n서버 집중 판정: "+prefs.getString("poll_detail","아직 확인하지 않음");
         if(fresh)text+="\n마지막 확인: "+((now-checked)/1000)+"초 전";
-        state.setText(text);
+        state.setText(text);description.setVisibility(enabled&&lease>now&&end>now&&!prefs.getString("active_description","").isEmpty()?android.view.View.VISIBLE:android.view.View.GONE);
         apps.setText("선택된 허용 앱: "+prefs.getStringSet("allowed",Collections.emptySet()).size()+"개");
         boolean usage=FocusOverlay.usageGranted(this),overlay=Settings.canDrawOverlays(this);
         permissions.setText("방해금지 접근: "+(FocusDnd.granted(this)?"허용":"미허용 / Android 10 이상 필요")+"\n방해금지: "+prefs.getString("dnd_status","대기")+"\n사용 정보 접근: "+(usage?"허용":"미허용")+"\n다른 앱 위에 표시: "+(overlay?"허용":"미허용")+"\n앱 제한: "+(enabled&&usage&&overlay?"집중 시간 자동 적용":"꺼짐 / 권한 필요")+"\n현재 상태: "+prefs.getString("overlay_status","확인 대기")+"\n마지막 화면 해제 사유: "+prefs.getString("overlay_last_release","없음"));

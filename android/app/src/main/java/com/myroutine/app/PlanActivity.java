@@ -22,7 +22,7 @@ public class PlanActivity extends Activity {
     private LinearLayout quick; private EditText exception;
     private final java.util.ArrayList<Row> entries=new java.util.ArrayList<>();
     private class Row {
-        LinearLayout root;EditText title,start,end;Spinner kind,habit;ThemePicker theme;CheckBox lock,photo,done;String id;
+        LinearLayout root;EditText title,start,end,description;Spinner kind,habit;ThemePicker theme;CheckBox lock,photo,done;String id;
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
@@ -69,6 +69,7 @@ public class PlanActivity extends Activity {
     private void addRow(JSONObject item){
         Row r=new Row();r.root=new LinearLayout(this);r.root.setOrientation(LinearLayout.VERTICAL);RoutineUi.card(rows,r.root);
         r.title=field(r.root,"할 일",item==null?"":item.optString("title"),100);r.start=field(r.root,"시작 HH:MM",hm(item==null?540:item.optInt("start")),5);r.end=field(r.root,"종료 HH:MM",hm(item==null?600:item.optInt("end")),5);
+        r.description=DescriptionUi.field(this,r.root,item==null?"":item.optString("description",""));button(r.root,"설명 보기 / 전체 복사").setOnClickListener(v->DescriptionUi.show(this,r.title.getText().toString(),r.description.getText().toString()));watch(r.description);
         r.kind=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"일반 계획","미배정 (기존 자유 시간)","종일 일정"});a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);r.kind.setAdapter(a);r.root.addView(r.kind);r.kind.setSelection(item!=null&&"all_day".equals(item.optString("kind"))?2:item!=null&&"free".equals(item.optString("kind"))?1:0);
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean initial=true;public void onItemSelected(AdapterView<?> p,android.view.View v,int pos,long id){if(!initial)dirty=true;initial=false;}public void onNothingSelected(AdapterView<?> p){}});
         r.id=item==null?java.util.UUID.randomUUID().toString().replace("-",""):item.optString("id",java.util.UUID.randomUUID().toString().replace("-",""));
@@ -91,11 +92,11 @@ public class PlanActivity extends Activity {
             String title=r.title.getText().toString().trim();int k=r.kind.getSelectedItemPosition();if(k==1)continue;int start=k==2?0:min(r.start.getText().toString()),end=k==2?0:min(r.end.getText().toString());
             if(title.isEmpty()||(k==0&&start>=end))throw new IllegalArgumentException("제목과 시작/종료 시각을 확인하세요.");
             java.util.List<?> ids=(java.util.List<?>)r.habit.getTag();
-            a.put(new JSONObject().put("id",r.id).put("title",title).put("start",start).put("end",end).put("kind",k==2?"all_day":"normal").put("theme",r.theme.selected()).put("habit",ids.get(r.habit.getSelectedItemPosition()).toString()).put("lock",r.lock.isChecked()).put("photo",r.photo.isChecked()).put("completed",r.done.isChecked()));
+            a.put(new JSONObject().put("description",DescriptionUi.value(r.description.getText().toString())).put("id",r.id).put("title",title).put("start",start).put("end",end).put("kind",k==2?"all_day":"normal").put("theme",r.theme.selected()).put("habit",ids.get(r.habit.getSelectedItemPosition()).toString()).put("lock",r.lock.isChecked()).put("photo",r.photo.isChecked()).put("completed",r.done.isChecked()));
         }request(new JSONObject().put("day",day.toString()).put("items",a).put("confirmed",confirmed).put("exception",exception.getText().toString().trim()));}
         catch(Exception e){status.setText(e.getMessage());}
     }
-    private void setBusy(boolean v){busy=v;for(Button b:new Button[]{date,load,add,draft,confirm,today,tomorrow})b.setEnabled(!v);for(Row r:entries){r.title.setEnabled(!v);r.start.setEnabled(!v);r.end.setEnabled(!v);r.kind.setEnabled(!v);r.theme.setEnabled(!v);r.habit.setEnabled(!v);r.lock.setEnabled(!v);r.photo.setEnabled(!v);r.done.setEnabled(false);}}
+    private void setBusy(boolean v){busy=v;for(Button b:new Button[]{date,load,add,draft,confirm,today,tomorrow})b.setEnabled(!v);for(Row r:entries){r.title.setEnabled(!v);r.description.setEnabled(!v);r.start.setEnabled(!v);r.end.setEnabled(!v);r.kind.setEnabled(!v);r.theme.setEnabled(!v);r.habit.setEnabled(!v);r.lock.setEnabled(!v);r.photo.setEnabled(!v);r.done.setEnabled(false);}}
     private void request(JSONObject change){
         String base=config.getString("address",""),key=config.getString("token","");String selected=day.toString();
         if(base.isEmpty()||key.isEmpty()){status.setText("서버 설정을 먼저 저장하세요.");return;}

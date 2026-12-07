@@ -32,7 +32,7 @@ final class FocusMonitor {
     }
     void start(){main.post(loop);}
     private void publish(String status,long deadline){
-        settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt).apply();
+        SharedPreferences.Editor e=settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt);if(deadline==0)e.remove("active_description").remove("active_title");e.apply();
     }
     private void announce(String title,String body){
         NotificationManager nm=context.getSystemService(NotificationManager.class);
@@ -117,6 +117,7 @@ final class FocusMonitor {
                 activeKey=key;endAt=received+remaining*1000;leaseAt=received+25000;
                 if(SystemClock.elapsedRealtime()>=Math.min(endAt,leaseAt)){clear("시간 블록 종료",false);return;}
                 String title=isNight?"취침 시간":block.optString("theme")+" · "+block.optString("title");
+                settings.edit().putString("active_description",block.optString("description","")).putString("active_title",block.optString("title")).apply();
                 publish("집중 중: "+title,Math.min(endAt,leaseAt));
                 if(changed&&!isNight)announce("집중 모드 시작",title+" · 허용 앱만 사용 · 두 권한 필요");
             });

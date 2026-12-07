@@ -25,7 +25,7 @@ public class BlockActivity extends Activity {
     private static final String[] LABELS={"한 번","매일","매주","평일","매년 양력 (종일)","매년 음력 (종일)"};
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private SharedPreferences config;
-    private EditText title,priority;
+    private EditText title,priority,description;
     private ThemePicker themePicker; private Button endButton,periodEnd; private int length=60;
     private Spinner repeat; private Switch allDay,lock,photo,dday,lunarLeap;private EditText days,lunarMonth,lunarDay;private LinearLayout lunarFields,ddayFields;private SeekBar ddaySeek;private TextView ddayLead;private String exportFormat="json";private static final int EXPORT=81,IMPORT=82;
     private Button date,time,save,reset,refresh;
@@ -51,7 +51,7 @@ public class BlockActivity extends Activity {
         button(root,"뒤로").setOnClickListener(v->finish());
         current=label(root,"현재 시간 블록 확인 중",18);
         label(root,"일정 시작 시 자동 안내됩니다.",15);
-        title=field(root,"일정 이름",100,false);themePicker=new ThemePicker(this,root);
+        title=field(root,"일정 이름",100,false);description=DescriptionUi.field(this,root,"");button(root,"설명 보기 / 복사").setOnClickListener(v->DescriptionUi.show(this,title.getText().toString(),description.getText().toString()));themePicker=new ThemePicker(this,root);
         date=button(root,"");time=button(root,"");
         date.setOnClickListener(v->new DatePickerDialog(this,(d,y,m,day)->{
             start=LocalDateTime.of(LocalDate.of(y,m+1,day),start.toLocalTime());showTime();
@@ -103,11 +103,11 @@ public class BlockActivity extends Activity {
     private void visibility(){boolean a=allDay.isChecked();int v=a?android.view.View.GONE:android.view.View.VISIBLE;time.setVisibility(v);endButton.setVisibility(v);lock.setVisibility(v);photo.setVisibility(v);days.setVisibility(android.view.View.GONE);periodEnd.setVisibility(a?android.view.View.VISIBLE:android.view.View.GONE);dday.setVisibility(a?View.VISIBLE:View.GONE);if(ddayFields!=null)ddayFields.setVisibility(a&&dday.isChecked()?View.VISIBLE:View.GONE);if(lunarFields!=null)lunarFields.setVisibility(a&&repeat!=null&&repeat.getSelectedItemPosition()==5?View.VISIBLE:View.GONE);}
     private void showTime(){periodEnd.setText("종료 날짜 (포함): "+start.toLocalDate().plusDays(Integer.parseInt(days.getText().toString())-1));date.setText((repeat!=null&&repeat.getSelectedItemPosition()==5?"적용 시작일 (양력): ":"시작 날짜: ")+start.toLocalDate());time.setText("시작 시각: "+start.toLocalTime());endButton.setText("종료 시각: "+start.plusMinutes(length).toLocalTime()+(start.plusMinutes(length).toLocalDate().isAfter(start.toLocalDate())?" (다음 날)":""));}
     private void reset(){
-        editing=null;allDay.setChecked(false);dday.setChecked(false);ddaySeek.setProgress(30);lunarMonth.setText("1");lunarDay.setText("1");lunarLeap.setChecked(false);days.setText("1");visibility();themePicker.recent(config.getString("lastTheme",""));title.setText("");length=60;priority.setText("0");repeat.setSelection(0);
+        editing=null;allDay.setChecked(false);dday.setChecked(false);ddaySeek.setProgress(30);lunarMonth.setText("1");lunarDay.setText("1");lunarLeap.setChecked(false);days.setText("1");visibility();themePicker.recent(config.getString("lastTheme",""));title.setText("");description.setText("");length=60;priority.setText("0");repeat.setSelection(0);
         start=LocalDateTime.now(KST).withSecond(0).withNano(0);String day=getIntent().getStringExtra("day");if(day!=null){try{start=LocalDateTime.of(LocalDate.parse(day),LocalTime.of(9,0));}catch(Exception ignored){}}showTime();save.setText("일정 저장");
     }
     private void edit(JSONObject b){
-        if(busy)return;editing=b.optString("id");themePicker.select(b.optString("theme"));title.setText(b.optString("title"));allDay.setChecked(b.optBoolean("all_day"));days.setText(String.valueOf(Math.max(1,b.optInt("duration")/86400)));lock.setChecked(b.isNull("lock")?themePicker.options().optBoolean("lock"):b.optBoolean("lock"));photo.setChecked(b.optBoolean("photo"));dday.setChecked(b.optBoolean("dday"));ddaySeek.setProgress(b.optInt("dday_days",30));lunarMonth.setText(String.valueOf(Math.max(1,b.optInt("lunar_month",1))));lunarDay.setText(String.valueOf(Math.max(1,b.optInt("lunar_day",1))));lunarLeap.setChecked(b.optBoolean("lunar_leap"));visibility();
+        if(busy)return;editing=b.optString("id");themePicker.select(b.optString("theme"));title.setText(b.optString("title"));description.setText(b.optString("description",""));allDay.setChecked(b.optBoolean("all_day"));days.setText(String.valueOf(Math.max(1,b.optInt("duration")/86400)));lock.setChecked(b.isNull("lock")?themePicker.options().optBoolean("lock"):b.optBoolean("lock"));photo.setChecked(b.optBoolean("photo"));dday.setChecked(b.optBoolean("dday"));ddaySeek.setProgress(b.optInt("dday_days",30));lunarMonth.setText(String.valueOf(Math.max(1,b.optInt("lunar_month",1))));lunarDay.setText(String.valueOf(Math.max(1,b.optInt("lunar_day",1))));lunarLeap.setChecked(b.optBoolean("lunar_leap"));visibility();
         length=allDay.isChecked()?60:b.optInt("duration")/60;priority.setText(String.valueOf(b.optInt("priority")));
         start=LocalDateTime.ofInstant(Instant.ofEpochSecond(b.optLong("start_at")),KST);showTime();
         for(int i=0;i<REPEATS.length;i++)if(REPEATS[i].equals(b.optString("repeat")))repeat.setSelection(i);
@@ -123,7 +123,7 @@ public class BlockActivity extends Activity {
             String mode=REPEATS[repeat.getSelectedItemPosition()];
             if(count<1||count>366||(whole&&!mode.equals("once")&&!mode.equals("yearly")&&!mode.equals("lunar_yearly"))||(!whole&&(mode.equals("yearly")||mode.equals("lunar_yearly"))))throw new IllegalArgumentException("종일 기간 또는 반복 확인");
             long begin=(whole?start.toLocalDate().atStartOfDay():start).atZone(KST).toEpochSecond();
-            JSONObject data=new JSONObject().put("theme",t).put("title",n).put("start_at",begin)
+            JSONObject data=new JSONObject().put("description",DescriptionUi.value(description.getText().toString())).put("theme",t).put("title",n).put("start_at",begin)
                 .put("duration",whole?count*86400:length*60).put("repeat",mode).put("priority",p).put("all_day",whole).put("dday",whole&&dday.isChecked()).put("dday_days",ddaySeek.getProgress()).put("lock",!whole&&lock.isChecked()).put("photo",!whole&&photo.isChecked());
             if(mode.equals("lunar_yearly"))data.put("lunar_month",Integer.parseInt(lunarMonth.getText().toString())).put("lunar_day",Integer.parseInt(lunarDay.getText().toString())).put("lunar_leap",lunarLeap.isChecked());
             if(editing!=null)data.put("id",editing);
@@ -163,6 +163,7 @@ public class BlockActivity extends Activity {
             LinearLayout card=RoutineUi.card(list);label(card,b.optString("theme")+" · "+b.optString("title"),18);
             String mode=b.optString("repeat");for(int j=0;j<REPEATS.length;j++)if(REPEATS[j].equals(mode)){mode=LABELS[j];break;}
             long begin=b.optLong("start_at");label(card,(b.optBoolean("all_day")?Instant.ofEpochSecond(begin).atZone(KST).toLocalDate()+" · 종일 "+b.optInt("duration")/86400+"일":format(begin)+" ~ "+format(begin+b.optInt("duration")))+" · "+mode+(b.optString("repeat").equals("lunar_yearly")?" · 음력 "+b.optInt("lunar_month")+"월 "+b.optInt("lunar_day")+"일"+(b.optBoolean("lunar_leap")?" 윤달":""):"")+(b.optBoolean("dday")?" · D-"+b.optInt("dday_days",30)+"부터":"")+" · 우선순위 "+b.optInt("priority"),14);
+            DescriptionUi.button(this,card,b);
             button(card,"수정").setOnClickListener(v->edit(b));
             button(card,"삭제").setOnClickListener(v->{if(busy)return;new AlertDialog.Builder(this).setMessage("이 시간 블록을 삭제할까요?")
                 .setNegativeButton("아니오",null).setPositiveButton("삭제",(d,w)->{

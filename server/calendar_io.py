@@ -584,7 +584,7 @@ def finish_set(store,bid,today,now):
             keys=['id',*FIELDS]
             b=dict(b,range_first=max(first.isoformat(),b.get('range_first','')),range_last=min(last.isoformat(),b.get('range_last') or last.isoformat()))
             if b['range_first']>b['range_last']:continue
-            vals=[b.get(k,'') if k=='description' else b[k] for k in keys]
+            vals=[b.get(k,'') if k in ('description','range_first','range_last') else b[k] for k in keys]
             db.execute('INSERT INTO time_blocks('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',vals)
         for c in data['classes']:
             if db.execute('SELECT 1 FROM timetable WHERE id=?',(c['id'],)).fetchone():continue

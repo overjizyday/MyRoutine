@@ -16,7 +16,7 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
-    private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion;
+    private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone,currentDescription;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion;
     private LinearLayout agenda; private Button retryPhotos;
     private LocalDate selected=LocalDate.now(DeadlineDay.KST);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
         TextView eyebrow=RoutineUi.label(hero,"현재 / 다음 일정",13);eyebrow.setTextColor(0xffd1ebe2);
         focusStatus=RoutineUi.label(hero,"일정을 불러오는 중",24);focusStatus.setTextColor(RoutineUi.WHITE);
         currentProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);currentProgress.setMax(1000);hero.addView(currentProgress,new LinearLayout.LayoutParams(-1,RoutineUi.dp(this,12)));currentProgress.setVisibility(View.GONE);
-        currentDone=RoutineUi.button(hero,"일정 완료");currentDone.setVisibility(View.GONE);
+        currentDone=RoutineUi.button(hero,"일정 완료");currentDone.setVisibility(View.GONE);currentDescription=RoutineUi.button(hero,"현재 일정 설명");currentDescription.setVisibility(View.GONE);
         agendaStatus=RoutineUi.label(root,"",14);
         RoutineUi.label(root,"하루 시간표",22);
         agenda=new LinearLayout(this);agenda.setOrientation(LinearLayout.VERTICAL);root.addView(agenda);
@@ -108,7 +108,8 @@ public class MainActivity extends Activity {
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
         for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("completed")||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
         currentProgress.setVisibility(active!=null?View.VISIBLE:View.GONE);currentDone.setVisibility(active!=null&&active.has("completion_key")?View.VISIBLE:View.GONE);
-        if(active!=null){JSONObject target=active;String day=selected.toString();currentProgress.setProgress((int)Math.max(0,Math.min(1000,1000*(now-active.optLong("start"))/Math.max(1,active.optLong("end")-active.optLong("start")))));currentDone.setOnClickListener(v->confirmCompletion(target,day));}
+        currentDescription.setVisibility(active!=null&&!active.optString("description","").isEmpty()?View.VISIBLE:View.GONE);
+        if(active!=null){JSONObject target=active;currentDescription.setOnClickListener(v->DescriptionUi.show(this,target.optString("title"),target.optString("description","")));String day=selected.toString();currentProgress.setProgress((int)Math.max(0,Math.min(1000,1000*(now-active.optLong("start"))/Math.max(1,active.optLong("end")-active.optLong("start")))));currentDone.setOnClickListener(v->confirmCompletion(target,day));}
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
     private void confirmCompletion(JSONObject item,String day){
         if(completing)return;
@@ -156,7 +157,7 @@ public class MainActivity extends Activity {
             TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (휴강)":""),20);
             if((!x.optBoolean("all_day")&&x.optLong("end")<System.currentTimeMillis()/1000)||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);
-            if(!details.isEmpty())RoutineUi.label(card,details,14);
+            if(!details.isEmpty())RoutineUi.label(card,details,14);DescriptionUi.button(this,card,x);
             if(x.has("set_id")){RoutineUi.label(card,"일정 세트 · "+x.optString("set_name"),14);card.setOnClickListener(v->startActivity(new Intent(this,CalendarActivity.class).putExtra("branch",x.optString("set_id")).putExtra("day",selected.toString())));}
             if(!x.has("set_id")&&x.optString("source").equals("block")){
                 card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
