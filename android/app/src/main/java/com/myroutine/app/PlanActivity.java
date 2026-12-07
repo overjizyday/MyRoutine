@@ -66,9 +66,13 @@ public class PlanActivity extends Activity {
     private int min(String s){if("24:00".equals(s))return 1440;if(!s.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))throw new IllegalArgumentException("시각 형식 확인 (HH:MM)");return Integer.parseInt(s.substring(0,2))*60+Integer.parseInt(s.substring(3));}
     private void showDay(){date.setText("날짜: "+day);}
     private void choose(LocalDate selected){if(busy)return;if(dirty)new AlertDialog.Builder(this).setMessage("저장하지 않은 변경을 버릴까요?").setNegativeButton("취소",null).setPositiveButton("불러오기",(d,w)->{day=selected;showDay();request(null);}).show();else{day=selected;showDay();request(null);}}
+    private int planEnd(int start,int end){if(start<0||start>=1440||end<0||end>1440)throw new IllegalArgumentException("시작/종료 시간 확인");return end<=start?end+1440:end;}
+    private void pickTime(EditText e){int t=540;try{t=min(e.getText().toString())%1440;}catch(Exception ignored){}new android.app.TimePickerDialog(this,(d,h,m)->e.setText(hm(h*60+m)),t/60,t%60,true).show();}
     private void addRow(JSONObject item){
         Row r=new Row();r.root=new LinearLayout(this);r.root.setOrientation(LinearLayout.VERTICAL);RoutineUi.card(rows,r.root);
-        r.title=field(r.root,"할 일",item==null?"":item.optString("title"),100);r.start=field(r.root,"시작 HH:MM",hm(item==null?540:item.optInt("start")),5);r.end=field(r.root,"종료 HH:MM",hm(item==null?600:item.optInt("end")),5);
+        r.title=field(r.root,"할 일",item==null?"":item.optString("title"),100);r.start=field(r.root,"시작 HH:MM",hm(item==null?540:item.optInt("start")),5);r.end=field(r.root,"종료 HH:MM",hm((item==null?600:item.optInt("end"))%1440),5);
+        Button pickStart=button(r.root,"시작 시간 선택"),pickEnd=button(r.root,"종료 시간 선택");pickStart.setOnClickListener(v->pickTime(r.start));pickEnd.setOnClickListener(v->pickTime(r.end));TextView overnight=label(r.root,"",14);Runnable updateOvernight=()->{try{int from=min(r.start.getText().toString()),to=planEnd(from,min(r.end.getText().toString()));overnight.setText((to>=1440?"다음 날 종료 · ":"당일 종료 · ")+(to-from)/60+"시간 "+(to-from)%60+"분");}catch(Exception e){overnight.setText("시작/종료 시간 확인");}};
+        android.text.TextWatcher timing=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){updateOvernight.run();}public void afterTextChanged(android.text.Editable e){}};r.start.addTextChangedListener(timing);r.end.addTextChangedListener(timing);updateOvernight.run();
         r.description=DescriptionUi.field(this,r.root,item==null?"":item.optString("description",""));button(r.root,"설명 보기 / 전체 복사").setOnClickListener(v->DescriptionUi.show(this,r.title.getText().toString(),r.description.getText().toString()));watch(r.description);
         r.kind=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"일반 계획","미배정 (기존 자유 시간)","종일 일정"});a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);r.kind.setAdapter(a);r.root.addView(r.kind);r.kind.setSelection(item!=null&&"all_day".equals(item.optString("kind"))?2:item!=null&&"free".equals(item.optString("kind"))?1:0);
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean initial=true;public void onItemSelected(AdapterView<?> p,android.view.View v,int pos,long id){if(!initial)dirty=true;initial=false;}public void onNothingSelected(AdapterView<?> p){}});
@@ -80,7 +84,7 @@ public class PlanActivity extends Activity {
         r.photo=check(r.root,"완료 후 사진 첨부 요청",item!=null&&item.optBoolean("photo"));
         r.done=check(r.root,"수행 완료 기록 (하루 시간표에서 처리)",item!=null&&item.optBoolean("completed"));r.done.setEnabled(false);
         r.theme.onChange(()->{JSONObject o=r.theme.options();r.lock.setChecked(o.optBoolean("lock"));r.photo.setChecked(o.optBoolean("photo"));dirty=true;});
-        Runnable visibility=()->{boolean timed=r.kind.getSelectedItemPosition()==0;int vis=timed?android.view.View.VISIBLE:android.view.View.GONE;r.start.setVisibility(vis);r.end.setVisibility(vis);r.lock.setVisibility(vis);r.photo.setVisibility(vis);r.habit.setVisibility(vis);r.done.setVisibility(vis);};
+        Runnable visibility=()->{boolean timed=r.kind.getSelectedItemPosition()==0;int vis=timed?android.view.View.VISIBLE:android.view.View.GONE;r.start.setVisibility(vis);r.end.setVisibility(vis);pickStart.setVisibility(vis);pickEnd.setVisibility(vis);overnight.setVisibility(vis);r.lock.setVisibility(vis);r.photo.setVisibility(vis);r.habit.setVisibility(vis);r.done.setVisibility(vis);};
         r.kind.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean first=true;public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int pos,long id){visibility.run();if(!first)dirty=true;first=false;}});
         visibility.run();
         button(r.root,"이 항목 삭제").setOnClickListener(v->{if(!busy){entries.remove(r);rows.removeView(r.root);dirty=true;}});
@@ -89,7 +93,7 @@ public class PlanActivity extends Activity {
     private void save(boolean confirmed){
         if(busy||!day.equals(loadedDay)){status.setText("먼저 날짜를 불러오세요.");return;}
         try{JSONArray a=new JSONArray();for(Row r:entries){
-            String title=r.title.getText().toString().trim();int k=r.kind.getSelectedItemPosition();if(k==1)continue;int start=k==2?0:min(r.start.getText().toString()),end=k==2?0:min(r.end.getText().toString());
+            String title=r.title.getText().toString().trim();int k=r.kind.getSelectedItemPosition();if(k==1)continue;int start=k==2?0:min(r.start.getText().toString()),end=k==2?0:planEnd(start,min(r.end.getText().toString()));
             if(title.isEmpty()||(k==0&&start>=end))throw new IllegalArgumentException("제목과 시작/종료 시각을 확인하세요.");
             java.util.List<?> ids=(java.util.List<?>)r.habit.getTag();
             a.put(new JSONObject().put("description",DescriptionUi.value(r.description.getText().toString())).put("id",r.id).put("title",title).put("start",start).put("end",end).put("kind",k==2?"all_day":"normal").put("theme",r.theme.selected()).put("habit",ids.get(r.habit.getSelectedItemPosition()).toString()).put("lock",r.lock.isChecked()).put("photo",r.photo.isChecked()).put("completed",r.done.isChecked()));

@@ -28,7 +28,7 @@ function el(tag,text='',cls=''){const e=document.createElement(tag);e.textConten
 function shift(d,n){const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}
 function first(){const d=weekly?selected:selected.slice(0,7)+'-01';return shift(d,-((new Date(d+'T00:00:00Z').getUTCDay()+6)%7))}
 function hm(t){return new Date((t+32400)*1000).toISOString().slice(11,16)}
-function time(x){return x.all_day?'종일':hm(x.start)+' ~ '+hm(x.end)}
+function time(x){const d=t=>new Date((t+32400)*1000).toISOString().slice(0,10);return x.all_day?'종일':hm(x.start)+' ~ '+(d(x.end)>d(x.start)?'다음 날 ':'')+hm(x.end)}
 function meta(){return branches.find(x=>x.id===branch)}
 function status(s){$('status').textContent=s}
 async function api(path,data){const o={headers:{Authorization:'Bearer '+key}};if(data!==undefined){o.method='POST';o.headers['Content-Type']='application/json';o.body=JSON.stringify(data)}const r=await fetch('/api/calendar/'+path,o),j=await r.json();if(!r.ok)throw Error(j.error||'HTTP '+r.status);return j}

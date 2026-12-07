@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
         Window window=drawer.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.START|Gravity.TOP);}
         drawer.show();if(window!=null)window.setLayout(Math.min(RoutineUi.dp(this,330),(int)(getResources().getDisplayMetrics().widthPixels*.87)),WindowManager.LayoutParams.MATCH_PARENT);
     }
+    private String timeRange(JSONObject x){long start=x.optLong("start"),end=x.optLong("end");boolean overnight=Instant.ofEpochSecond(end).atZone(DeadlineDay.KST).toLocalDate().isAfter(Instant.ofEpochSecond(start).atZone(DeadlineDay.KST).toLocalDate());return clock(start)+" ~ "+(overnight?"다음 날 ":"")+clock(end);}
     private String clock(long t){return Instant.ofEpochSecond(t).atZone(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("HH:mm"));}
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
         for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("completed")||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
@@ -153,7 +154,7 @@ public class MainActivity extends Activity {
             boolean waiting=x.optBoolean("photo_pending")||(today&&!x.optBoolean("all_day")&&x.optLong("end")<=now);
             LinearLayout card=RoutineUi.card(waiting?pending:upcoming);
             String theme=x.optString("theme"),group=theme.split(" / ")[0];int color=switch(group){case "공부"->0xff5884c4;case "자기관리"->0xff51a477;case "교류"->0xffcb9860;case "스포츠"->0xff9b78c2;case "행정"->0xffbf766a;default->RoutineUi.MUTED;};
-            TextView tm=RoutineUi.label(card,(x.optBoolean("all_day")?"종일":clock(x.optLong("start"))+" ~ "+clock(x.optLong("end")))+"  ·  "+theme,14);tm.setTextColor(color);
+            TextView tm=RoutineUi.label(card,(x.optBoolean("all_day")?"종일":timeRange(x))+"  ·  "+theme,14);tm.setTextColor(color);
             TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (휴강)":""),20);
             if((!x.optBoolean("all_day")&&x.optLong("end")<System.currentTimeMillis()/1000)||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);

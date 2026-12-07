@@ -114,7 +114,7 @@ public class CalendarActivity extends Activity {
             });});
     }
     private int color(JSONObject x){if(x.optBoolean("conflict"))return 0xffa15b24;return switch(x.optString("theme").split(" / ")[0]){case "공부"->0xff426da5;case "자기관리"->0xff438064;case "교류"->0xffa26d3d;case "스포츠"->0xff825ca3;case "행정"->0xffa35850;default->RoutineUi.MUTED;};}
-    private String time(JSONObject x){if(x.optBoolean("all_day"))return "종일";return Instant.ofEpochSecond(x.optLong("start")).atZone(DeadlineDay.KST).format(clock)+" ~ "+Instant.ofEpochSecond(x.optLong("end")).atZone(DeadlineDay.KST).format(clock);}
+    private String time(JSONObject x){if(x.optBoolean("all_day"))return "종일";java.time.ZonedDateTime start=Instant.ofEpochSecond(x.optLong("start")).atZone(DeadlineDay.KST),end=Instant.ofEpochSecond(x.optLong("end")).atZone(DeadlineDay.KST);return start.format(clock)+" ~ "+(end.toLocalDate().isAfter(start.toLocalDate())?"다음 날 ":"")+end.format(clock);}
     private void select(LocalDate day){selected=day;renderGrid();renderDetails();}
     private void renderGrid(){
         grid.removeAllViews();
