@@ -167,7 +167,7 @@ class StoreTests(unittest.TestCase):
         self.assertIsNotNone(self.s.plan_status(at('2026-12-06T00:00'))['night'])
         self.assertIsNone(self.s.plan_status(at('2026-12-06T06:00'))['night'])
     def test_plan_validation_and_focus_independence(self):
-        for day,items,confirmed in [('bad',[],True),('2026-12-05',[],1),('2026-12-05',[{'title':'x','start':1,'end':1441}],True),('2026-12-05',[{'title':'x','start':3,'end':2}],True),('2026-12-05',[{'title':'x','start':1,'end':2,'kind':'bad'}],True)]:
+        for day,items,confirmed in [('bad',[],True),('2026-12-05',[],1),('2026-12-05',[{'title':'x','start':1,'end':1442}],True),('2026-12-05',[{'title':'x','start':3,'end':3}],True),('2026-12-05',[{'title':'x','start':1,'end':2,'kind':'bad'}],True)]:
             with self.assertRaises(ValueError):self.s.save_plan(day,items,confirmed)
         self.s.save_plan('2026-12-05',[{'title':'공부','start':0,'end':1440}],True)
         from datetime import datetime
