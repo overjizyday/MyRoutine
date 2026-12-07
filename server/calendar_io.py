@@ -10,7 +10,14 @@ try:
 except ImportError:
     from lunar import lunar_occurrences
 KST=timezone(timedelta(hours=9))
-FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap','range_first','range_last')
+FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap','range_first','range_last','description')
+def description_text(value):
+    if not isinstance(value,str) or len(value)>20000:raise ValueError('설명은 문자열 20,000자 이하')
+    # Do not trim or normalize Markdown/LaTeX or line endings.
+    try:value.encode('utf-8')
+    except UnicodeEncodeError:raise ValueError('설명에 잘못된 유니코드 문자가 있습니다')
+    return value
+
 def blocks(store):
     with store.db() as db:
         rows=[dict(r) for r in db.execute('SELECT * FROM time_blocks ORDER BY id')]
@@ -43,12 +50,13 @@ def midnight(d):
 def to_ics(data):
     lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//MyRoutine//Calendar 1//KO','CALSCALE:GREGORIAN','BEGIN:VTIMEZONE','TZID:Asia/Seoul','BEGIN:STANDARD','DTSTART:19700101T000000','TZOFFSETFROM:+0900','TZOFFSETTO:+0900','TZNAME:KST','END:STANDARD','END:VTIMEZONE']
     now=int(time.time())
-    def event(uid,title,theme,start,end,whole,rule=None,extra=None):
+    def event(uid,title,theme,start,end,whole,rule=None,extra=None,description=''):
         if len(lines)>120000:raise ValueError('ICS 일정 수가 너무 많습니다. JSON을 이용하세요.')
         typ=';VALUE=DATE' if whole else ';TZID=Asia/Seoul' if rule else ''
         lines.extend(['BEGIN:VEVENT','UID:'+escape(uid)+'@myroutine','DTSTAMP:'+stamp(now,False),
                       'DTSTART'+typ+':'+(datetime.fromtimestamp(start,KST).strftime('%Y%m%dT%H%M%S') if rule and not whole else stamp(start,whole)),'DTEND'+typ+':'+(datetime.fromtimestamp(end,KST).strftime('%Y%m%dT%H%M%S') if rule and not whole else stamp(end,whole)),
                       'SUMMARY:'+escape(title),'CATEGORIES:'+escape(theme)])
+        if description:lines.append('DESCRIPTION:'+escape(description))
         if rule:lines.append('RRULE:'+rule)
         if extra:lines.extend(extra)
         lines.append('END:VEVENT')
@@ -67,30 +75,30 @@ def to_ics(data):
                 else:dates=[anchor]
                 for d in dates:
                     at=midnight(d);left=max(lo,at);right=min(hi,at+duration)
-                    if left<right:event(b['id']+'-'+d.isoformat(),b['title'],b['theme'],left,right,True)
+                    if left<right:event(b['id']+'-'+d.isoformat(),b['title'],b['theme'],left,right,True,description=b.get('description',''))
             else:
                 step=604800 if mode=='weekly' else 86400
                 at=start if mode=='once' else start+max(0,(lo-start+step-1)//step)*step
                 while at<hi:
-                    if at>=lo and (mode!='weekdays' or datetime.fromtimestamp(at,KST).weekday()<5):event(b['id']+'-'+str(at),b['title'],b['theme'],at,min(hi,at+duration),False)
+                    if at>=lo and (mode!='weekdays' or datetime.fromtimestamp(at,KST).weekday()<5):event(b['id']+'-'+str(at),b['title'],b['theme'],at,min(hi,at+duration),False,description=b.get('description',''))
                     if mode=='once':break
                     at+=step
             continue
         if mode=='lunar_yearly':
             anchor=datetime.fromtimestamp(start,KST).date()
             for d in lunar_occurrences(anchor,b['lunar_month'],b['lunar_day'],b['lunar_leap'],max(anchor.year,date.today().year-1),2050):
-                at=midnight(d);event(b['id']+'-'+d.isoformat(),b['title'],b['theme'],at,at+duration,True)
+                at=midnight(d);event(b['id']+'-'+d.isoformat(),b['title'],b['theme'],at,at+duration,True,description=b.get('description',''))
             continue
         rule={'daily':'FREQ=DAILY','weekly':'FREQ=WEEKLY','weekdays':'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR','yearly':'FREQ=YEARLY'}.get(mode)
         if mode=='weekdays':
             while datetime.fromtimestamp(start,KST).weekday()>=5:start+=86400
-        event(b['id'],b['title'],b['theme'],start,start+duration,whole,rule)
+        event(b['id'],b['title'],b['theme'],start,start+duration,whole,rule,description=b.get('description',''))
     for p in data['plans']:
         lo=midnight(date.fromisoformat(p['day']))
         for item in p['items']:
             if item.get('kind')=='free':continue
             whole=item.get('kind')=='all_day';start=lo if whole else lo+item['start']*60;end=lo+86400 if whole else lo+item['end']*60
-            event('plan-'+p['day']+'-'+item['id'],item['title'],item.get('theme') or '기타',start,end,whole)
+            event('plan-'+p['day']+'-'+item['id'],item['title'],item.get('theme') or '기타',start,end,whole,description=item.get('description',''))
     exceptions={(x['id'],x['day']) for x in data['class_exceptions']}
     for c in data['classes']:
         d=date.fromisoformat(c['first_date']);last=date.fromisoformat(c['last_date'])
@@ -100,9 +108,13 @@ def to_ics(data):
             d+=timedelta(days=1)
     lines.append('END:VCALENDAR')
     return '\r\n'.join(map(fold,lines))+'\r\n'
-def export_calendar(store,fmt):
+def export_calendar(store,fmt,bid='main'):
     if fmt not in ('json','ics'):raise ValueError('JSON 또는 ICS 형식 확인')
-    data=snapshot(store)
+    data=snapshot(store) if bid=='main' else json.loads(branch_row(store,bid)['content'])
+    data.setdefault('description','')
+    for b in data['blocks']:b.setdefault('description','')
+    for p in data['plans']:
+        for item in p['items']:item.setdefault('description','')
     content=json.dumps(data,ensure_ascii=False,indent=2) if fmt=='json' else to_ics(data)
     if len(content.encode())>5*1024*1024:raise ValueError('내보낼 일정 파일이 5MB를 초과합니다')
     return dict(format=fmt,content=content,filename='MyRoutine-calendar.'+fmt)
@@ -143,7 +155,7 @@ def parse_ics(content):
                 uid=get('UID') or json.dumps(event,sort_keys=True)
                 if uid.endswith('@myroutine') and re.fullmatch(r'[A-Za-z0-9]{1,64}',uid[:-10]):ident=uid[:-10]
                 else:ident=hashlib.sha256(('ics:'+uid).encode()).hexdigest()[:32]
-                result.append(dict(id=ident,title=title[:100],theme=theme,start_at=start,duration=end-start,repeat=repeat,priority=0,lock=False,photo=False,all_day=whole,dday=False))
+                result.append(dict(id=ident,description=description_text(unescape(get('DESCRIPTION',''))),title=title[:100],theme=theme,start_at=start,duration=end-start,repeat=repeat,priority=0,lock=False,photo=False,all_day=whole,dday=False))
             except (ValueError,KeyError,TypeError,ZoneInfoNotFoundError,OverflowError) as e:
                 skipped.append(str(e))
             event=None;alarm=0;continue
@@ -245,11 +257,12 @@ def normalized_calendar(store,fmt,content):
         scratch=type(store)(Path(td)/'branch.sqlite3')
         info=import_calendar(scratch,fmt,content)
         data=snapshot(scratch)
+        data['description']=description_text(json.loads(content.lstrip('\ufeff')).get('description','')) if fmt=='json' else ''
         if not (data['blocks'] or data['plans'] or data['classes']):raise ValueError('가져올 수 있는 일정이 없습니다')
         normalized=json.dumps(data,ensure_ascii=False,separators=(',',':'))
         if len(normalized.encode())>5*1024*1024:raise ValueError('변환된 일정이 5MB를 초과합니다')
         first,last=calendar_bounds(data)
-        summary=dict(blocks=len(data['blocks']),plans=len(data['plans']),classes=len(data['classes']),skipped=info['skipped'],warnings=info['warnings'],first_day=first,last_day=last,format=fmt)
+        summary=dict(description=data['description'],blocks=len(data['blocks']),plans=len(data['plans']),classes=len(data['classes']),skipped=info['skipped'],warnings=info['warnings'],first_day=first,last_day=last,format=fmt)
     return normalized,summary
 
 def calendar_bounds(data):
@@ -282,7 +295,7 @@ def branches(store):
     with store.db() as db:
         rows=db.execute("SELECT b.id,b.name,b.created,b.state,b.summary,b.merged_at,b.merge_result,COALESCE(s.enabled,0) AS enabled,COALESCE(s.first_day,'') AS set_first,COALESCE(s.last_day,'') AS set_last,COALESCE(s.auto_finish,0) AS auto_finish FROM calendar_branches b LEFT JOIN calendar_sets s ON b.id=s.branch_id ORDER BY b.created DESC,b.id").fetchall()
     return dict(branches=[dict(id=r['id'],name=r['name'],created=r['created'],state=r['state'],merged_at=r['merged_at'],enabled=bool(r['enabled']),set_first=r['set_first'],set_last=r['set_last'],auto_finish=bool(r['auto_finish']),
-        **json.loads(r['summary']),merge_result=json.loads(r['merge_result']) if r['merge_result'] else None) for r in rows])
+        **{'description':'',**json.loads(r['summary'])},merge_result=json.loads(r['merge_result']) if r['merge_result'] else None) for r in rows])
 
 def branch_row(store,bid):
     if not isinstance(bid,str) or not re.fullmatch(r'[a-f0-9]{32}',bid):raise ValueError('브랜치 ID 확인')
@@ -305,7 +318,7 @@ def discard_branch(store,bid):
         db.execute('DELETE FROM calendar_branches WHERE id=?',(bid,))
     return dict(ok=True)
 
-def calendar_range(store,bid,start,days):
+def calendar_range(store,bid,start,days,include_descriptions=False):
     first=store.plan_date(start)
     if type(days) is not int or not 1<=days<=42:raise ValueError('조회 범위는 1~42일')
     store.plan_date((first+timedelta(days=days-1)).isoformat())
@@ -318,6 +331,8 @@ def calendar_range(store,bid,start,days):
             for x in rows[:60]:
                 # Compact data for month/week rendering; don't return photo bytes.
                 row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id') if k in x}
+                row['has_description']=bool(x.get('description',''))
+                if include_descriptions:row['description']=x.get('description','')
                 row['conflict']=x['id'] in conflicts.get(x['source'],set()) or (x['source']=='plan' and day in conflicts.get('plan_days',set()))
                 items.append(row)
             result.append(dict(day=day,items=items,count=len(rows)))
@@ -401,7 +416,13 @@ def reset_main(store,branch,confirm,digest=None):
                 pending_deliveries=deliveries,reopened_branches=reopened)
 
 
-def configure_set(store,bid,enabled,first_day='',last_day=''):
+def calendar_detail(store,bid,day,source,item_id,start):
+    result=calendar_range(store,bid,day,1,True)
+    row=next((r for r in result['days'][0]['items'] if r['source']==source and r['id']==item_id and r['start']==start),None)
+    if row is None:raise ValueError('일정이 변경되었습니다. 새로고침하세요.')
+    return row
+
+def configure_set(store,bid,enabled,first_day='',last_day='',description=None):
     branch_row(store,bid)
     if type(enabled) is not bool or not isinstance(first_day,str) or not isinstance(last_day,str):raise ValueError('활성화 및 적용 기간 확인')
     if first_day:store.plan_date(first_day)
@@ -411,6 +432,13 @@ def configure_set(store,bid,enabled,first_day='',last_day=''):
         db.execute('BEGIN IMMEDIATE')
         row=db.execute('SELECT state FROM calendar_branches WHERE id=?',(bid,)).fetchone()
         if not row or row['state']!='pending':raise ValueError('병합되지 않은 브랜치만 일정 세트로 적용 가능')
+        if description is not None:
+            value=description_text(description)
+            old=db.execute('SELECT content,summary FROM calendar_branches WHERE id=?',(bid,)).fetchone()
+            data=json.loads(old['content']);summary=json.loads(old['summary']);data['description']=summary['description']=value
+            content=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+            if len(content.encode())>5*1024*1024:raise ValueError('일정 세트 파일 5MB 제한')
+            db.execute('UPDATE calendar_branches SET content=?,summary=? WHERE id=?',(content,json.dumps(summary,ensure_ascii=False),bid))
         previous=db.execute('SELECT auto_finish FROM calendar_sets WHERE branch_id=?',(bid,)).fetchone()
         auto=bool(previous['auto_finish']) if previous else not db.execute("SELECT name FROM calendar_branches WHERE id=?",(bid,)).fetchone()[0].startswith('Main 초기화 백업')
         if auto and (not first_day or not last_day):
@@ -469,10 +497,10 @@ def set_rows(store,day,base_rows=()):
             if lo>=bound_last or hi<=bound_first:continue
             if b['all_day']:
                 if any(x<=d<x+timedelta(days=b['duration']//86400) for x in all_day_starts(b,d.year)):
-                    add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=b['dday'])
+                    add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=b['dday'],description=b.get('description',''))
             else:
                 for start in store.block_starts(b,lo-b['duration']+1,hi):
-                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=b['lock'],photo=b['photo'])
+                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=b['lock'],photo=b['photo'],description=b.get('description',''))
         exceptions={(x['id'],x['day']) for x in data['class_exceptions']}
         for c in data['classes']:
             if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
@@ -481,7 +509,7 @@ def set_rows(store,day,base_rows=()):
             if p['day']!=day:continue
             for i in p['items']:
                 if i['kind']=='free':continue
-                add('plan',i['id'],i['title'],i.get('theme') or '하루 계획',lo+i['start']*60,lo+i['end']*60,all_day=i['kind']=='all_day',lock=i.get('lock',False),photo=i.get('photo',False),completed=i.get('completed',False),habit=i.get('habit',''))
+                add('plan',i['id'],i['title'],i.get('theme') or '하루 계획',lo+i['start']*60,lo+i['end']*60,all_day=i['kind']=='all_day',lock=i.get('lock',False),photo=i.get('photo',False),completed=i.get('completed',False),habit=i.get('habit',''),description=i.get('description',''))
     return rows
 
 def set_dday_blocks(store,day):
@@ -495,7 +523,8 @@ def set_dday_blocks(store,day):
     return result
 
 
-def move_main_blocks(store,ids,name):
+def move_main_blocks(store,ids,name,description=''):
+    description=description_text(description)
     if not isinstance(ids,list) or not 1<=len(ids)<=1000 or any(not isinstance(x,str) for x in ids) or len(set(ids))!=len(ids):raise ValueError('이동할 일정 선택')
     if not isinstance(name,str) or not name.strip() or len(name)>120:raise ValueError('세트 이름 확인')
     with store.db() as db:
@@ -504,11 +533,11 @@ def move_main_blocks(store,ids,name):
         data=snapshot(store)
         selected=[x for x in data['blocks'] if x['id'] in ids]
         if len(selected)!=len(ids):raise ValueError('일정 변경됨 · 다시 선택하세요')
-        data.update(blocks=selected,plans=[],classes=[],class_exceptions=[])
+        data.update(blocks=selected,plans=[],classes=[],class_exceptions=[],description=description)
         content=json.dumps(data,ensure_ascii=False,separators=(',',':'))
         if len(content.encode())>5*1024*1024:raise ValueError('세트 파일 5MB 제한')
         bid=uuid.uuid4().hex
-        summary=dict(blocks=len(selected),plans=0,classes=0,skipped=0,warnings=[],first_day=min(datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in selected),format='json')
+        summary=dict(description=description,blocks=len(selected),plans=0,classes=0,skipped=0,warnings=[],first_day=min(datetime.fromtimestamp(x['start_at'],KST).date().isoformat() for x in selected),format='json')
         db.execute('INSERT INTO calendar_branches(id,name,created,content,summary) VALUES(?,?,?,?,?)',(bid,name.strip(),int(time.time()),content,json.dumps(summary,ensure_ascii=False)))
         db.execute("INSERT INTO calendar_sets(branch_id,enabled,first_day,last_day,auto_finish) VALUES(?,1,'','',0)",(bid,))
         for x in selected:
@@ -555,7 +584,7 @@ def finish_set(store,bid,today,now):
             keys=['id',*FIELDS]
             b=dict(b,range_first=max(first.isoformat(),b.get('range_first','')),range_last=min(last.isoformat(),b.get('range_last') or last.isoformat()))
             if b['range_first']>b['range_last']:continue
-            vals=[b[k] for k in keys]
+            vals=[b.get(k,'') if k=='description' else b[k] for k in keys]
             db.execute('INSERT INTO time_blocks('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',vals)
         for c in data['classes']:
             if db.execute('SELECT 1 FROM timetable WHERE id=?',(c['id'],)).fetchone():continue
@@ -578,7 +607,7 @@ def finish_set(store,bid,today,now):
                 sig=(i['title'],i['start'],i['end'],i['kind'])
                 if i['id'] in ids or sig in sigs:continue
                 # Retain the full original plan, even if more than the editor's normal 40 items.
-                items.append(i);ids.add(i['id']);sigs.add(sig)
+                items.append(dict({'description':''},**i));ids.add(i['id']);sigs.add(sig)
             items.sort(key=lambda i:(i['start'],i['end'],i['title']))
             db.execute('INSERT OR REPLACE INTO daily_plans VALUES(?,?,?,?)',(day,json.dumps(items,ensure_ascii=False),old['confirmed'] if old else int(p['confirmed']),now))
             if not old:db.execute('INSERT OR REPLACE INTO routine_settings VALUES(?,?)',('plan_exception:'+day,json.dumps(p.get('exception',''),ensure_ascii=False)))

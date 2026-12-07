@@ -389,3 +389,59 @@ class PlanUpgradeTests(unittest.TestCase):
         self.assertEqual(self.s.wake_schedule(at)['items'][0]['end'],at+7*3600)
         c.configure_set(self.s,branch['id'],False,branch['first_day'],branch['last_day'])
         self.assertEqual(self.s.wake_schedule(at)['items'],[])
+
+    def test_description_json_roundtrip_and_set_lifecycle(self):
+        import json
+        from datetime import datetime
+        from server.server import KST
+        from server import calendar_io as c
+        desc='  # 공부\n\n$\\frac{a}{b}$\n'+chr(96)*3+'python\nprint(1)\n'+chr(96)*3+'\n  '
+        day='2026-12-01'; at=int(datetime(2026,12,1,10,tzinfo=KST).timestamp())
+        src=Store(Path(self.tmp.name)/'desc-src')
+        bid=src.save_block('공부','전공',at,3600,'once',lock=True,photo=True,description=desc)
+        src.save_plan(day,[dict(id='plan1',title='영어',start=720,end=780,lock=True,description=desc)],False)
+        raw=json.loads(c.export_calendar(src,'json')['content']);raw['description']=desc
+        branch=c.stage_calendar(self.s,'json',json.dumps(raw,ensure_ascii=False),'공부')
+        self.assertEqual(c.branches(self.s)['branches'][0]['description'],desc)
+        c.configure_set(self.s,branch['id'],True,day,day)
+        self.assertEqual(self.s.focus_state(at)['active_blocks'][0]['description'],desc)
+        self.assertEqual(self.s.agenda(day)['items'][1]['description'],desc)
+        self.assertEqual(c.calendar_detail(self.s,branch['id'],day,'block',bid,at)['description'],desc)
+        exported=json.loads(c.export_calendar(self.s,'json',branch['id'])['content'])
+        self.assertEqual(exported['description'],desc)
+        self.assertEqual(exported['blocks'][0]['description'],desc)
+        self.assertEqual(exported['plans'][0]['items'][0]['description'],desc)
+        key=self.s.agenda(day)['items'][0]['completion_key']
+        self.assertTrue(self.s.complete_occurrence(day,key)['photo_pending'])
+        c.finish_sets(self.s,at+86400)
+        self.assertEqual(self.s.review(day)['items'][0]['description'],desc)
+        self.assertEqual(self.s.blocks()['blocks'][0]['description'],desc)
+        self.assertEqual(self.s.plan(day)['items'][0]['description'],desc)
+        other=Store(Path(self.tmp.name)/'desc-restored')
+        c.import_calendar(other,'json',c.export_calendar(self.s,'json')['content'])
+        self.assertEqual(other.blocks()['blocks'][0]['description'],desc)
+        self.assertEqual(other.plan(day)['items'][0]['description'],desc)
+
+    def test_description_legacy_and_limit(self):
+        import json
+        from server import calendar_io as c
+        at=1764547200;day='2026-12-01'
+        bid=self.s.save_block('공부','이전',at,3600,'once')
+        self.assertEqual(self.s.blocks()['blocks'][0]['description'],'')
+        self.s.save_plan(day,[dict(id='legacy',title='이전',start=0,end=60)],False)
+        with self.s.db() as db:
+            items=json.loads(db.execute('SELECT items FROM daily_plans WHERE day=?',(day,)).fetchone()[0])
+            items[0].pop('description',None)
+            db.execute('UPDATE daily_plans SET items=? WHERE day=?',(json.dumps(items),day))
+        self.assertEqual(self.s.plan(day)['items'][0]['description'],'')
+        self.s.save_block('공부','이전',at,3600,'once',block_id=bid,description='한'*20000)
+        self.s.save_block('공부','수정',at,3600,'once',block_id=bid)
+        self.assertEqual(self.s.blocks()['blocks'][0]['description'],'한'*20000)
+        with self.assertRaises(ValueError):self.s.save_block('공부','초과',at,3600,'once',description='a'*20001)
+        with self.assertRaises(ValueError):self.s.save_plan(day,[dict(title='초과',start=0,end=60,description='a'*20001)],False)
+        old=json.loads(c.export_calendar(self.s,'json')['content'])
+        old['blocks'][0].pop('description');old['plans'][0]['items'][0].pop('description')
+        other=Store(Path(self.tmp.name)/'desc-legacy')
+        c.import_calendar(other,'json',json.dumps(old))
+        self.assertEqual(other.blocks()['blocks'][0]['description'],'')
+        self.assertEqual(other.plan(day)['items'][0]['description'],'')
