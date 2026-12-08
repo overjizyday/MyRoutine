@@ -45,10 +45,22 @@ final class FocusDnd {
                 if(!active.isEmpty())clear();
                 AutomaticZenRule old=id.isEmpty()?null:nm.getAutomaticZenRule(id);
                 if(old==null){
-                    ZenPolicy policy=new ZenPolicy.Builder().allowAlarms(true).allowCalls(ZenPolicy.PEOPLE_TYPE_ANYONE).allowRepeatCallers(true).allowMessages(ZenPolicy.PEOPLE_TYPE_STARRED).build();
+                    ZenPolicy policy=new ZenPolicy.Builder().allowAlarms(true).allowCalls(ZenPolicy.PEOPLE_TYPE_ANYONE).allowRepeatCallers(true).allowMessages(ZenPolicy.PEOPLE_TYPE_STARRED).hideAllVisualEffects().build();
                     id=nm.addAutomaticZenRule(new AutomaticZenRule("MyRoutine 집중 일정",null,new ComponentName(context,FocusActivity.class),CONDITION,policy,NotificationManager.INTERRUPTION_FILTER_PRIORITY,true));
                     prefs.edit().putString("dnd_rule",id).commit();
                 }else if(!old.isEnabled()){prefs.edit().putString("dnd_status","시스템에서 규칙 비활성화됨").apply();active=key;suppressed=true;return;}
+                // Migrate existing rules once; preserve their other policy choices.
+                if(!prefs.getString("dnd_visual_policy_rule","").equals(id)){
+                    AutomaticZenRule rule=nm.getAutomaticZenRule(id);
+                    if(rule==null)throw new IllegalStateException("Missing DND rule");
+                    ZenPolicy existing=rule.getZenPolicy();
+                    ZenPolicy.Builder builder=existing==null
+                        ?new ZenPolicy.Builder().allowAlarms(true).allowCalls(ZenPolicy.PEOPLE_TYPE_ANYONE).allowRepeatCallers(true).allowMessages(ZenPolicy.PEOPLE_TYPE_STARRED)
+                        :new ZenPolicy.Builder(existing);
+                    rule.setZenPolicy(builder.hideAllVisualEffects().build());
+                    if(!nm.updateAutomaticZenRule(id,rule))throw new IllegalStateException("DND policy update failed");
+                    prefs.edit().putString("dnd_visual_policy_rule",id).commit();
+                }
                 state(context,id,true);active=key;
             }
             if(suppressed||lastAlarmLease==lease)return;
