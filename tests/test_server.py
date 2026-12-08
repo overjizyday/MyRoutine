@@ -191,6 +191,12 @@ class HTTPTests(unittest.TestCase):
         try:
             with urllib.request.urlopen(req,timeout=5) as r: return r.status,json.loads(r.read())
         except urllib.error.HTTPError as e: return e.code,json.loads(e.read())
+    def test_home_version_matches_running_server(self):
+        from server.server import VERSION
+        with urllib.request.urlopen(self.base+'/') as response:html=response.read().decode()
+        self.assertIn('<title>MyRoutine v'+VERSION+'</title>',html)
+        self.assertIn('<small>v'+VERSION+'</small>',html)
+        self.assertNotIn('__MYROUTINE_VERSION__',html)
     def test_auth(self): self.assertEqual(self.call('/api/status',auth=False)[0],401);self.assertEqual(self.call('/api/health')[0],200)
     def test_reset_main_http_requires_auth_and_confirmation(self):
         payload={'branch':'main','confirm':'Main 초기화'}

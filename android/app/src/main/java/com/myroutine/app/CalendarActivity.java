@@ -44,15 +44,16 @@ public class CalendarActivity extends Activity {
         RoutineUi.label(root,"캘린더 브랜치",15);
         selector=new Spinner(this);RoutineUi.spinner(selector);root.addView(selector);
         branchInfo=RoutineUi.label(root,"Main · 실제 적용되는 일정",14);
-        LinearLayout actions=new LinearLayout(this);root.addView(actions);
+        LinearLayout management=new LinearLayout(this);management.setOrientation(LinearLayout.VERTICAL);Button manage=RoutineUi.button(root,"캘린더 관리 ▾");root.addView(management);management.setVisibility(View.GONE);manage.setOnClickListener(v->{boolean open=management.getVisibility()!=View.VISIBLE;management.setVisibility(open?View.VISIBLE:View.GONE);manage.setText(open?"캘린더 관리 ▴":"캘린더 관리 ▾");});
+        LinearLayout actions=new LinearLayout(this);management.addView(actions);
         merge=new Button(this);merge.setText("Main에 병합");RoutineUi.styleButton(merge,"저장");RoutineUi.rowButton(actions,merge);merge.setOnClickListener(v->merge());
         discard=new Button(this);discard.setText("브랜치 삭제");RoutineUi.styleButton(discard,"삭제");RoutineUi.rowButton(actions,discard);discard.setOnClickListener(v->discard());
-        setDescription=RoutineUi.button(root,"세트 설명 보기 / 복사");setDescription.setOnClickListener(v->{JSONObject x=meta();if(x!=null)DescriptionUi.show(this,x.optString("name"),x.optString("description",""));});
-        setExport=RoutineUi.button(root,"세트 JSON 내보내기");setExport.setOnClickListener(v->exportSet());
-        setConfig=RoutineUi.button(root,"일정 세트 설정 (활성 / 기간)");setConfig.setOnClickListener(v->configureSet());
-        replaceSet=RoutineUi.button(root,"JSON 통째로 교체");replaceSet.setOnClickListener(v->chooseReplacement());
-        makeSet=RoutineUi.button(root,"Main 일정 묶기");makeSet.setOnClickListener(v->makeSet());
-        resetMain=RoutineUi.button(root,"Main 일정 초기화");RoutineUi.styleButton(resetMain,"삭제");resetMain.setOnClickListener(v->resetMain());
+        setDescription=RoutineUi.button(management,"세트 설명 보기 / 복사");setDescription.setOnClickListener(v->{JSONObject x=meta();if(x!=null)DescriptionUi.show(this,x.optString("name"),x.optString("description",""));});
+        setExport=RoutineUi.button(management,"세트 JSON 내보내기");setExport.setOnClickListener(v->exportSet());
+        setConfig=RoutineUi.button(management,"일정 세트 설정 (활성 / 기간)");setConfig.setOnClickListener(v->configureSet());
+        replaceSet=RoutineUi.button(management,"JSON 통째로 교체");replaceSet.setOnClickListener(v->chooseReplacement());
+        makeSet=RoutineUi.button(management,"Main 일정 묶기");makeSet.setOnClickListener(v->makeSet());
+        resetMain=RoutineUi.button(management,"Main 일정 초기화");RoutineUi.styleButton(resetMain,"삭제");resetMain.setOnClickListener(v->resetMain());
         LinearLayout nav=new LinearLayout(this);root.addView(nav);
         Button prev=new Button(this);prev.setText("‹");RoutineUi.styleButton(prev,"");RoutineUi.rowButton(nav,prev);prev.setOnClickListener(v->move(-1));
         mode=new Button(this);mode.setText(weekly?"주간":"월간");RoutineUi.styleButton(mode,"");RoutineUi.rowButton(nav,mode);mode.setOnClickListener(v->{if(busy)return;weekly=!weekly;mode.setText(weekly?"주간":"월간");loadRange();});
@@ -148,7 +149,7 @@ public class CalendarActivity extends Activity {
         details.removeAllViews();detailsTitle.setText(selected+" 일정");
         for(int i=0;i<days.length();i++){JSONObject d=days.optJSONObject(i);if(d==null||!selected.toString().equals(d.optString("day")))continue;JSONArray a=d.optJSONArray("items");
             if(a==null||a.length()==0){RoutineUi.label(details,"일정 없음",14);return;}
-            for(int z=0;z<a.length();z++){JSONObject x=a.optJSONObject(z);LinearLayout card=RoutineUi.card(details);TextView t=RoutineUi.label(card,x.optString("title"),18);t.setTextColor(color(x));RoutineUi.label(card,time(x)+" · "+x.optString("theme")+(x.has("set_name")?" · "+x.optString("set_name"):"")+(x.optBoolean("completed")?" · 완료":"")+(x.optBoolean("skipped")?" · 휴강":"")+(x.optBoolean("conflict")?" · Main과 중복 (병합 시 건너뜀)":""),14);if(x.optBoolean("has_description")){String day=selected.toString(),id=branch;RoutineUi.button(card,"설명 보기 / 전체 복사").setOnClickListener(v->openDescription(id,day,x));}if(CalendarItemEditor.supports(x)&&(branch.equals("main")||meta()!=null&&"pending".equals(meta().optString("state")))){String target=x.optString("set_id",branch);RoutineUi.button(card,"일정 수정 / 삭제").setOnClickListener(v->{if(!busy)CalendarItemEditor.open(this,worker,config,target,x,()->loadBranches());});}}
+            for(int z=0;z<a.length();z++){JSONObject x=a.optJSONObject(z);LinearLayout card=RoutineUi.card(details);TextView t=RoutineUi.label(card,x.optString("title"),18);t.setTextColor(color(x));RoutineUi.label(card,time(x)+" · "+x.optString("theme")+(x.has("set_name")?" · "+x.optString("set_name"):"")+(x.optBoolean("completed")?" · 완료":"")+(x.optBoolean("skipped")?" · 휴강":"")+(x.optBoolean("conflict")?" · Main과 중복 (병합 시 건너뜀)":""),14);String day=selected.toString(),id=branch;card.setFocusable(true);card.setContentDescription(x.optString("title")+" · 일정 상세");card.setOnClickListener(v->{if(busy)return;boolean editable=CalendarItemEditor.supports(x)&&(id.equals("main")||meta()!=null&&"pending".equals(meta().optString("state")));if(!editable){openDescription(id,day,x);return;}new AlertDialog.Builder(this).setTitle(x.optString("title")).setItems(new String[]{"수정 / 삭제","설명 보기 / 전체 복사"},(dlg,w)->{if(w==0)CalendarItemEditor.open(this,worker,config,x.optString("set_id",id),x,()->loadBranches());else openDescription(id,day,x);}).setNegativeButton("닫기",null).show();});}
             if(d.optInt("count")>a.length())RoutineUi.label(details,"표시 한도 초과 · 추가 "+(d.optInt("count")-a.length())+"개",14);return;
         }
     }

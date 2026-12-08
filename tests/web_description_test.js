@@ -19,13 +19,13 @@ function find(n,text){if(n.textContent===text)return n;for(const c of n.children
  vm.runInContext('items=[sample];render()',a.context);
  const title=find(a.get('agenda'),'전공 공부');assert.ok(title);title.onclick();assert.equal(a.dialogs.at(-1).children[2].textContent,raw);
  a.get('currentDescription').onclick();assert.equal(a.dialogs.at(-1).children[2].textContent,raw);
- assert.ok(find(a.get('agenda'),'설명 보기 / 전체 복사'));
- vm.runInContext("items=[{...sample,description:''}];render()",a.context);assert.ok(find(a.get('agenda'),'일정 상세 · 설명 없음'));a.get('currentDescription').onclick();assert.equal(a.dialogs.at(-1).children[2].textContent,'등록된 설명이 없습니다.');
+ assert.ok(!find(a.get('agenda'),'설명 보기 / 전체 복사'));assert.ok(find(a.dialogs.at(-1),'수정'));
+ vm.runInContext("items=[{...sample,description:''}];render()",a.context);assert.ok(!find(a.get('agenda'),'일정 상세 · 설명 없음'));a.get('currentDescription').onclick();assert.equal(a.dialogs.at(-1).children[2].textContent,'등록된 설명이 없습니다.');
  const b=env('server/calendar.html');
  b.context.sample={id:'block1',source:'block',title:'전공 공부',theme:'공부',start:now-60,end:now+600,has_description:true};
  b.context.raw=raw;
  vm.runInContext("selected='2026-12-07';days=[{day:selected,items:[sample],count:1}];api=async()=>({...sample,description:raw});render()",b.context);
  const chip=find(b.get('grid'),'전공 공부 ▤');assert.ok(chip);await chip.onclick({stopPropagation(){}});await Promise.resolve();assert.equal(b.dialogs.at(-1).children[2].textContent,raw);
- const detail=find(b.get('details'),'설명 보기 / 전체 복사');assert.ok(detail);await detail.onclick();await Promise.resolve();assert.equal(b.dialogs.at(-1).children[2].textContent,raw);
- console.log('Web description controls and raw text: OK');
+ assert.ok(!find(b.get('details'),'설명 보기 / 전체 복사'));const detail=find(b.get('details'),'전공 공부');assert.ok(detail);await detail.onclick();await Promise.resolve();assert.equal(b.dialogs.at(-1).children[2].textContent,raw);
+ assert.ok(find(b.dialogs.at(-1),'수정'));console.log('Web detail actions and raw text: OK');
 })().catch(e=>{console.error(e);process.exitCode=1});

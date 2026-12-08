@@ -160,20 +160,19 @@ public class MainActivity extends Activity {
             TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (휴강)":""),20);
             if((!x.optBoolean("all_day")&&x.optLong("end")<System.currentTimeMillis()/1000)||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);
-            if(!details.isEmpty())RoutineUi.label(card,details,14);DescriptionUi.button(this,card,x);
-            if(x.has("set_id")){RoutineUi.label(card,"일정 세트 · "+x.optString("set_name"),14);card.setOnClickListener(v->startActivity(new Intent(this,CalendarActivity.class).putExtra("branch",x.optString("set_id")).putExtra("day",selected.toString())));}
-            if(!x.has("set_id")&&x.optString("source").equals("block")){
-                card.setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));
-
-            }
-            if(!x.has("set_id")&&x.optString("source").equals("class")){
-                card.setOnClickListener(v->go(TimetableActivity.class));
-                final LocalDate occurrenceDay=selected;
-                RoutineUi.button(card,x.optBoolean("skipped")?"수업 복원":"이날 휴강").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());
-            }
-            
-            if(!x.has("set_id")&&x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
-            if(CalendarItemEditor.supports(x))RoutineUi.button(card,"일정 수정 / 삭제").setOnClickListener(v->CalendarItemEditor.open(this,worker,prefs,x.optString("set_id","main"),x,()->loadAgenda()));
+            if(!details.isEmpty())RoutineUi.label(card,details,14);
+            if(x.has("set_id"))RoutineUi.label(card,"일정 세트 · "+x.optString("set_name"),14);
+            final LocalDate occurrenceDay=selected;
+            card.setFocusable(true);card.setContentDescription(x.optString("title")+" · 일정 상세");card.setOnClickListener(v->{
+                java.util.ArrayList<String> options=new java.util.ArrayList<>();java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
+                if(CalendarItemEditor.supports(x)){options.add("수정 / 삭제");actions.add(()->CalendarItemEditor.open(this,worker,prefs,x.optString("set_id","main"),x,()->loadAgenda()));}
+                options.add("설명 보기 / 전체 복사");actions.add(()->DescriptionUi.show(this,x.optString("title"),x.optString("description","")));
+                if(x.has("set_id")){options.add("일정 세트 보기");actions.add(()->startActivity(new Intent(this,CalendarActivity.class).putExtra("branch",x.optString("set_id")).putExtra("day",occurrenceDay.toString())));}
+                else if(x.optString("source").equals("block")){options.add("고급 설정");actions.add(()->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));}
+                else if(x.optString("source").equals("class")){options.add(x.optBoolean("skipped")?"수업 복원":"이날 휴강");actions.add(()->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());options.add("시간표");actions.add(()->go(TimetableActivity.class));}
+                else if(x.optString("source").equals("plan")){options.add("하루 계획 열기");actions.add(()->startActivity(new Intent(this,PlanActivity.class).putExtra("day",occurrenceDay.toString())));}
+                new AlertDialog.Builder(this).setTitle(x.optString("title")).setItems(options.toArray(new String[0]),(d,w)->actions.get(w).run()).setNegativeButton("닫기",null).show();
+            });
             if(x.has("completion_key")&&x.optLong("start")<=System.currentTimeMillis()/1000){
                 String key=x.optString("completion_key"),day=selected.toString();
                 if(x.optBoolean("photo_pending")){
