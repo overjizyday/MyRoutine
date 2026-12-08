@@ -47,7 +47,7 @@ public class LedgerListener extends NotificationListenerService {
         try{worker.execute(()->{
             if(!p.getBoolean("enabled",false)||!granted(this))return;
             try{
-                if(LedgerStore.get(this).record(key,accepted))p.edit().putLong("last_recorded",System.currentTimeMillis()).putString("last_status","자동 기록 성공").apply();
+                if(LedgerStore.get(this).record(key,accepted)){p.edit().putLong("last_recorded",System.currentTimeMillis()).putString("last_status","자동 기록 성공").apply();LedgerSync.request(this);}
             }catch(Exception ignored){p.edit().putString("last_status","가계부 저장 실패").apply();}
         });}catch(RejectedExecutionException ignored){}
     }

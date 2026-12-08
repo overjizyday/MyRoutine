@@ -1,0 +1,19 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MyRoutine 가계부</title><style>body{font:15px system-ui,sans-serif;background:#f3f6f5;color:#172d2a;max-width:1000px;margin:auto;padding:20px}section{background:white;border:1px solid #d9e4df;border-radius:14px;padding:18px;margin:14px 0}button,input{font:inherit;padding:9px;border:1px solid #bccdc5;border-radius:8px}button{background:#176b62;color:white;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #d9e4df;overflow-wrap:anywhere}small{color:#526861}.scroll{overflow-x:auto}a{color:#176b62}label{display:block;margin:8px 0}</style><a href="/">← MyRoutine</a><h1>가계부 · 동기화 사본</h1><p>갤럭시에서 거래 수정 및 마감을 진행하세요. 예정 고정비는 실제 거래와 별도이며, 현재 등록된 비용 기준입니다.</p><section><label>서버 인증 <input id="key" type="password" autocomplete="off"></label><label>기간 (YYYY-MM 또는 YYYY) <input id="period" maxlength="7"></label><button id="load">조회</button> <button id="clear">화면 지우기</button><p id="status"></p></section><section id="content" hidden><h2 id="summary"></h2><p id="pending"></p><h3>고정비</h3><p id="fixedSummary"></p><div id="rules"></div><h3>출금 분류</h3><div id="categories"></div><h3>거래</h3><div class="scroll"><table><thead><tr><th>일시</th><th>구분</th><th>금액</th><th>내용</th><th>분류/설명</th></tr></thead><tbody id="rows"></tbody></table></div></section><script>
+const $=id=>document.getElementById(id),won=n=>Number(n).toLocaleString('ko-KR')+'원';
+$('period').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit'}).format(new Date());
+let epoch=0;
+function wipe(){epoch++;$('content').hidden=true;for(const id of ['summary','pending','fixedSummary','rules','categories','rows'])$(id).replaceChildren();$('key').value='';$('status').textContent=''}
+$('clear').onclick=wipe;
+function line(parent,value){const p=document.createElement('p');p.textContent=value;parent.append(p)}
+$('load').onclick=async()=>{const key=$('key').value.trim()||sessionStorage.getItem('routine-key')||localStorage.getItem('routine-key')||'';wipe();const ticket=epoch;$('status').textContent='조회 중';
+try{const r=await fetch('/api/ledger/read',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({period:$('period').value.trim()}),cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();if(ticket!==epoch)return;
+$('summary').textContent='입금 '+won(d.income)+' · 출금 '+won(d.expense)+' · 순입출금 '+won(d.income-d.expense);
+$('pending').textContent='전체 기간 미검토 '+d.pending+'건 · 실제 고정비 출금 '+won(d.actual_fixed);
+$('fixedSummary').textContent='선택 기간 예정 '+won(d.planned)+' · 월평균 약 '+won(Math.round(d.annual/12))+' · 연 환산 '+won(d.annual);
+for(const x of d.fixed)line($('rules'),x.name+' · '+won(x.amount)+' / '+(x.cycle==='monthly'?'매월 '+x.day+'일':'매년 '+x.month+'월 '+x.day+'일'));
+for(const [k,v] of Object.entries(d.categories).sort((a,b)=>b[1]-a[1]))line($('categories'),k+' · '+won(v));
+for(const x of d.rows){const tr=document.createElement('tr');for(const v of [new Date(x.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}),x.direction,won(x.amount),x.merchant,x.category+(x.reviewed?'':' (미검토)')+(x.fixed?' · 고정비':'')+(x.note?' · '+x.note:'')]){const td=document.createElement('td');td.textContent=v;tr.append(td)}$('rows').append(tr)}
+$('content').hidden=false;$('status').textContent='조회 완료';
+}catch(e){if(ticket===epoch)$('status').textContent='인증 또는 조회 기간을 확인하세요.'}};
+window.addEventListener('pagehide',wipe);
+</script></html>

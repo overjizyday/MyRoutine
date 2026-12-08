@@ -7,14 +7,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 try:
     from .lunar import lunar_date, lunar_occurrences
-    from . import calendar_io, transit
+    from . import calendar_io, transit, ledger
 except ImportError:
     from lunar import lunar_date, lunar_occurrences
-    import calendar_io, transit
+    import calendar_io, transit, ledger
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.0'
+VERSION = '0.13.1'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -844,6 +844,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,TIMETABLE.read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/deadlines':
             return self.respond(200,DEADLINES.read_bytes(),'text/html; charset=utf-8')
+        if method=='GET' and path=='/ledger':
+            return self.respond(200,Path(__file__).with_name('ledger.html').read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/plans':
             return self.respond(200,PLANS.read_bytes(),'text/html; charset=utf-8')
         if not self.authorized(): return self.respond(401,{'error':'인증 실패'})
@@ -870,9 +872,11 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))
+                if path=='/api/ledger/read': return self.respond(200,ledger.read(s,data.get('period')))
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json'),data.get('branch','main')))
                 if path=='/api/calendar/import': return self.respond(201,calendar_io.stage_calendar(s,data.get('format'),data.get('content'),data.get('name','가져온 일정')))
@@ -946,7 +950,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,fmt,*args):
         # Don't log bearer keys or request bodies.
         # Invalid request lines may be rejected before parse_request sets path.
-        if getattr(self, 'path', None) not in ('/api/pending','/api/ack','/api/commute/status','/api/commute/query'):
+        if not getattr(self,'path','').startswith('/api/ledger/') and getattr(self, 'path', None) not in ('/api/pending','/api/ack','/api/commute/status','/api/commute/query'):
             super().log_message(fmt,*args)
 
 class Server(ThreadingHTTPServer):

@@ -62,6 +62,7 @@ public class ReminderService extends Service {
     private void syncWidget(){
         if(!running)return;
         SettingsSync.request();
+        LedgerSync.request(this);try{LedgerSync.reminder(this);}catch(RuntimeException ignored){}
         try{
             if(focusPlanReminderEnabled())checkPlanReminder();else getSystemService(NotificationManager.class).cancel(95);
             if(!DeadlineCache.widgetsPresent(this)&&!DeadlineLiveWallpaper.active())return;
