@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.2'
+VERSION = '0.13.3'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -872,7 +872,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))
@@ -880,6 +880,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json'),data.get('branch','main')))
                 if path=='/api/calendar/import': return self.respond(201,calendar_io.stage_calendar(s,data.get('format'),data.get('content'),data.get('name','가져온 일정')))
+                if path=='/api/calendar/item': return self.respond(200,calendar_io.calendar_item(s,data))
                 if path=='/api/calendar/detail': return self.respond(200,calendar_io.calendar_detail(s,data.get('branch','main'),data.get('day'),data.get('source'),data.get('id'),data.get('start')))
                 if path=='/api/calendar/range': return self.respond(200,calendar_io.calendar_range(s,data.get('branch','main'),data.get('start'),data.get('days')))
                 if path=='/api/calendar/set/replace': return self.respond(200,calendar_io.replace_set(s,data.get('id'),data.get('format'),data.get('content')))

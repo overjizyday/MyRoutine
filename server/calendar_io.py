@@ -211,10 +211,11 @@ def import_calendar(store,fmt,content,branch_id=None):
         with temp.db() as src,store.db() as dst:
             dst.execute('BEGIN IMMEDIATE')
             if branch_id is not None:
-                branch=dst.execute('SELECT state,merge_result FROM calendar_branches WHERE id=?',(branch_id,)).fetchone()
+                branch=dst.execute('SELECT state,merge_result,content FROM calendar_branches WHERE id=?',(branch_id,)).fetchone()
                 if not branch:raise ValueError('없는 가져오기 브랜치')
                 if branch['state']=='merged':return json.loads(branch['merge_result'])
                 if branch['state']!='pending':raise ValueError('병합할 수 없는 브랜치')
+                if branch['content']!=content:raise ValueError('일정 세트가 변경되었습니다. 다시 병합하세요.')
                 if dst.execute('SELECT 1 FROM calendar_sets WHERE branch_id=? AND enabled=1',(branch_id,)).fetchone():raise ValueError('활성 일정 세트를 먼저 끄세요')
             counts=dict(blocks=0,plans=0,classes=0,duplicates=0)
             inserted_classes=set()
@@ -333,7 +334,7 @@ def calendar_range(store,bid,start,days,include_descriptions=False):
             items=[]
             for x in rows[:60]:
                 # Compact data for month/week rendering; don't return photo bytes.
-                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id') if k in x}
+                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id','plan_day') if k in x}
                 row['has_description']=bool(x.get('description',''))
                 if include_descriptions:row['description']=x.get('description','')
                 row['conflict']=x['id'] in conflicts.get(x['source'],set()) or (x['source']=='plan' and day in conflicts.get('plan_days',set()))
@@ -630,3 +631,104 @@ def block_bounds(b):
     last=b['range_last'] if 'range_last' in b.keys() else ''
     return (midnight(date.fromisoformat(first)) if first else 0,
             midnight(date.fromisoformat(last)+timedelta(days=1)) if last else 2**63-1)
+
+
+
+def calendar_item(store, request):
+    """Edit a single original item, never an occurrence copy or a whole imported file."""
+    bid=request.get('branch','main'); source=request.get('source'); uid=request.get('id')
+    owner=request.get('plan_day'); action=request.get('action','get')
+    if source not in ('block','class','plan') or not isinstance(uid,str) or not uid:
+        raise ValueError('일정 종류 및 ID 확인')
+    if source=='plan':store.plan_date(owner)
+    if action not in ('get','save','delete'):raise ValueError('일정 작업 확인')
+    table={'block':'time_blocks','class':'timetable'}.get(source)
+    group={'block':'blocks','class':'classes','plan':'plans'}[source]
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if bid!='main':
+            branch=db.execute("SELECT b.*,s.enabled,s.first_day,s.last_day,s.auto_finish FROM calendar_branches b LEFT JOIN calendar_sets s ON b.id=s.branch_id WHERE b.id=?",(bid,)).fetchone()
+            if not branch or branch['state']!='pending':raise ValueError('병합 전 일정 세트만 수정할 수 있습니다. Main에서 수정하세요.')
+            data=json.loads(branch['content'])
+            if source=='plan':
+                plan=next((p for p in data['plans'] if p['day']==owner),None)
+                items=plan['items'] if plan else []
+            else:items=data[group]
+        elif source=='plan':
+            row=db.execute('SELECT * FROM daily_plans WHERE day=?',(owner,)).fetchone()
+            items=store.plan(owner)['items'] if row else []
+        else:
+            row=db.execute('SELECT * FROM '+table+' WHERE id=?',(uid,)).fetchone()
+            items=[dict(row)] if row else []
+            if source=='block' and items:
+                for k in ('photo','all_day','dday','lunar_leap'):items[0][k]=bool(items[0][k])
+                items[0]['lock']=None if items[0]['lock'] is None else bool(items[0]['lock'])
+        old=next((x for x in items if x['id']==uid),None)
+        if old is None:raise ValueError('일정이 변경되었습니다. 새로고침하세요.')
+        revision=hashlib.sha256(json.dumps(old,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        if action=='get':return dict(item=old,revision=revision,source=source,plan_day=owner)
+        if request.get('revision')!=revision:raise ValueError('다른 곳에서 수정된 일정입니다. 다시 열어 주세요.')
+        if action=='save':
+            changes=request.get('changes')
+            allowed={'block':{'title','theme','description','start_at','duration'},'class':{'title','theme','memo','first_date','last_date','start_min','end_min'},'plan':{'title','theme','description','start','end'}}[source]
+            if not isinstance(changes,dict) or set(changes)-allowed:raise ValueError('수정 항목 확인')
+            new=dict(old,**changes)
+            # Reuse the existing validators without mutating the live store.
+            with tempfile.TemporaryDirectory() as td:
+                scratch=type(store)(Path(td)/'edit.sqlite3')
+                if source=='block':
+                    key=scratch.save_block(**{k:new[k] for k in FIELDS if k in new})
+                    with scratch.db() as tmp:clean=dict(tmp.execute('SELECT * FROM time_blocks WHERE id=?',(key,)).fetchone())
+                    for k in ('photo','all_day','dday','lunar_leap'):clean[k]=bool(clean[k])
+                    clean['lock']=None if new.get('lock') is None else bool(clean['lock'])
+                elif source=='class':
+                    key=scratch.save_class(**{k:v for k,v in new.items() if k!='id'})
+                    clean=scratch.classes()[0]
+                else:
+                    scratch.save_plan(owner,[new],False)
+                    clean=scratch.plan(owner)['items'][0]
+                clean['id']=uid
+            items[items.index(old)]=clean
+        else:items.remove(old)
+        if bid!='main':
+            if source=='class' and action=='delete':
+                data['class_exceptions']=[x for x in data['class_exceptions'] if x['id']!=uid]
+            if source=='class' and action=='save':
+                data['class_exceptions']=[x for x in data['class_exceptions'] if x['id']!=uid or clean['first_date']<=x['day']<=clean['last_date']]
+            if source=='plan':
+                plan['confirmed']=False
+                if not items:data['plans'].remove(plan)
+            summary=json.loads(branch['summary'])
+            summary.update(blocks=len(data['blocks']),plans=len(data['plans']),classes=len(data['classes']))
+            if data['blocks'] or data['plans'] or data['classes']:
+                first,last=calendar_bounds(data)
+                summary.update(first_day=first,last_day=last)
+                if branch['auto_finish']:
+                    if branch['enabled'] and (first<branch['first_day'] or last>branch['last_day']):
+                        # Only expand an active window; never shorten it or hide other entries.
+                        first=min(first,branch['first_day']);last=max(last,branch['last_day'])
+                    elif branch['enabled']:first,last=branch['first_day'],branch['last_day']
+                    if (date.fromisoformat(last)-date.fromisoformat(first)).days>3660:raise ValueError('적용 기간은 최대 3661일')
+                    db.execute('UPDATE calendar_sets SET first_day=?,last_day=? WHERE branch_id=?',(first,last,bid))
+            else:
+                db.execute('UPDATE calendar_sets SET enabled=0 WHERE branch_id=?',(bid,))
+            content=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+            if len(content.encode())>5*1024*1024:raise ValueError('일정 세트 파일 5MB 제한')
+            db.execute('UPDATE calendar_branches SET content=?,summary=? WHERE id=?',(content,json.dumps(summary,ensure_ascii=False),bid))
+            sid='set:'+bid+':'+source+':'+uid
+        elif source=='plan':
+            # Re-confirm the day after editing its coverage or deleting an item.
+            items.sort(key=lambda x:(x['start'],x['end'],x['title']))
+            db.execute('UPDATE daily_plans SET items=?,confirmed=0,updated=? WHERE day=?',(json.dumps(items,ensure_ascii=False),int(time.time()),owner))
+            sid='plan:'+uid
+        else:
+            if action=='delete':db.execute('DELETE FROM '+table+' WHERE id=?',(uid,))
+            else:
+                keys=[k for k in clean if k!='id']
+                db.execute('UPDATE '+table+' SET '+','.join(k+'=?' for k in keys)+' WHERE id=?',(*[clean[k] for k in keys],uid))
+            if source=='class':
+                if action=='delete':db.execute('DELETE FROM class_exceptions WHERE class_id=?',(uid,))
+                else:db.execute('DELETE FROM class_exceptions WHERE class_id=? AND (day<? OR day>?)',(uid,clean['first_date'],clean['last_date']))
+            sid=source+':'+uid
+        db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',(sid,))
+    return dict(ok=True)

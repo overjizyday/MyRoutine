@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
     private void drawer(){
         String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정","통학 교통정보","가계부"};
         Dialog drawer=new Dialog(this);ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);int pad=RoutineUi.dp(this,16);panel.setPadding(pad,pad,pad,pad);panel.setBackgroundColor(RoutineUi.BG);
-        RoutineUi.label(panel,"MyRoutine",27);RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);RoutineUi.label(panel,SettingsSync.status(),13);
+        RoutineUi.label(panel,"MyRoutine",27);try{RoutineUi.label(panel,"v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName,14);}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);RoutineUi.label(panel,SettingsSync.status(),13);
         RoutineUi.button(panel,"닫기").setOnClickListener(v->drawer.dismiss());
         drawer.setContentView(scroll);
         for(int i=0;i<labels.length;i++){final int w=i>=2?i+1:i;RoutineUi.button(panel,labels[i]).setOnClickListener(v->{drawer.dismiss();
@@ -173,6 +173,7 @@ public class MainActivity extends Activity {
             }
             
             if(!x.has("set_id")&&x.optString("source").equals("plan"))card.setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString())));
+            if(CalendarItemEditor.supports(x))RoutineUi.button(card,"일정 수정 / 삭제").setOnClickListener(v->CalendarItemEditor.open(this,worker,prefs,x.optString("set_id","main"),x,()->loadAgenda()));
             if(x.has("completion_key")&&x.optLong("start")<=System.currentTimeMillis()/1000){
                 String key=x.optString("completion_key"),day=selected.toString();
                 if(x.optBoolean("photo_pending")){
