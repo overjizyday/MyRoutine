@@ -53,6 +53,15 @@ def keys(directory):
         return {k.strip():unquote(v.strip().strip('"').strip("'")) for k,v in (l.split("=",1) for l in private_read(directory/"transit.env").splitlines() if "=" in l and not l.lstrip().startswith("#"))}
     except (OSError,UnicodeError): raise TransitError("교통 API 인증키 파일 확인 필요") from None
 
+def title_key(title):
+    # Normalize formatting and word order, but do not accept arbitrary substrings.
+    words=re.findall(r"[^\W_]+",title.casefold())
+    return "".join(sorted(words)) if len(words)>1 else "".join(words)
+
+def title_matches(title,aliases):
+    plain=re.sub(r"[\s()\[\]{}]+","",title).casefold()
+    return any(plain==re.sub(r"[\s()\[\]{}]+","",a).casefold() or title_key(title)==title_key(a) for a in aliases)
+
 def window(store,profiles,now):
     if not profiles: return None
     today=datetime.fromtimestamp(now,KST).date()
@@ -61,17 +70,30 @@ def window(store,profiles,now):
         for row in store.agenda(d.isoformat())["items"]:
             if not row.get("completion_key") or row.get("completed") or row.get("skipped") or row.get("all_day"): continue
             for p in profiles:
-                if row["title"].strip() not in p["titles"]: continue
+                if not title_matches(row["title"],p["titles"]): continue
                 start=row["start"]; begin=start-p["lead"]*60; end=start+p.get("max_minutes",120)*60
                 if begin<=now<end: candidates.append((start,p["id"],row["completion_key"],p,begin,end))
     if not candidates:return None
-    start,pid,key,p,begin,end=min(candidates,key=lambda x:x[:3])
+    # Prefer the most recently starting eligible occurrence over older overlapping windows.
+    start,pid,key,p,begin,end=min(candidates,key=lambda x:(-x[0],x[1],x[2]))
     return dict(profile=pid,occurrence=key+":"+str(start),label=p["label"],begin=begin,expires=end,lat=p["lat"],lon=p["lon"],zones=[dict(id=z["id"],radius=z["radius"]) for z in p["zones"]])
 
 def status(store,now=None):
     now=int(time.time()) if now is None else now
     profiles=config(Path(store.path).parent)
-    return dict(configured=bool(profiles),active=window(store,profiles,now),server_time=now)
+    active=window(store,profiles,now)
+    upcoming=[]
+    if profiles and not active:
+        today=datetime.fromtimestamp(now,KST).date()
+        for d in (today,today+timedelta(days=1)):
+            for row in store.agenda(d.isoformat())["items"]:
+                if not row.get("completion_key") or row.get("completed") or row.get("skipped") or row.get("all_day"):continue
+                for p in profiles:
+                    begin=row["start"]-p["lead"]*60
+                    if begin>now and title_matches(row["title"],p["titles"]):
+                        upcoming.append((begin,p["label"]))
+    next_window=min(upcoming) if upcoming else None
+    return dict(configured=bool(profiles),active=active,server_time=now,next_window=dict(begin=next_window[0],label=next_window[1]) if next_window else None)
 
 def get_xml(directory,provider,operation,arg):
     ck=(str(directory),provider,operation,arg)
@@ -160,7 +182,10 @@ def rail_arrivals(rows,r):
         if sec is not None:sec=max(0,sec-int(max(0,time.time()-datetime.strptime(field(x,"recptnDt"),"%Y-%m-%d %H:%M:%S").replace(tzinfo=KST).timestamp())))
         stops=0 if code in ("0","1") else 1 if code in ("3","4","5") else remaining_stops(field(x,"arvlMsg2"))
         if sec==0 and stops not in (0,None):sec=None
-        if stops is not None or sec is not None:out.append(result(r["label"],r["station"],field(x,"bstatnNm"),stops,sec,"official"))
+        if stops is not None or sec is not None:
+            item=result(r["label"],r["station"],field(x,"bstatnNm"),stops,sec,"official")
+            item["train_id"]=field(x,"btrainNo");item["direction"]=field(x,"updnLine")
+            out.append(item)
     return out
 def rail_positions(rows,r):
     out=[]
@@ -171,8 +196,32 @@ def rail_positions(rows,r):
             stations=p["stations"]
             if field(x,"updnLine")!=str(p["direction"]) or current not in stations:continue
             if dest in stations[:-1] or (current==r["station"] and field(x,"trainSttus")=="2"):continue
-            out.append(result(r["label"],r["station"],dest,len(stations)-1-stations.index(current),None,"position"))
-    return sorted(out,key=sort_key)[:6]
+            item=result(r["label"],r["station"],dest,len(stations)-1-stations.index(current),None,"position")
+            item["train_id"]=field(x,"trainNo");item["direction"]="상행" if p["direction"]==0 else "하행"
+            if "내선" in r.get("directions",[]) or "외선" in r.get("directions",[]):item["direction"]="내선" if p["direction"]==0 else "외선"
+            item["current_station"]=current;out.append(item)
+    return sorted(out,key=sort_key)[:12]
+
+def train_key(item):
+    n=item.get("train_id","").strip()
+    return (n.lstrip("0") or "0",item.get("direction","")) if n.isdigit() else (n,item.get("direction","")) if n else None
+
+def merge_rail(arrivals,positions):
+    # Only join by actual train number AND direction; never infer from row order.
+    by_id={train_key(x):x for x in positions if train_key(x) is not None}
+    used=set()
+    out=[]
+    for a in arrivals:
+        a=dict(a);key=train_key(a)
+        p=by_id.get(key) if key is not None else None
+        if p:
+            used.add(key);a["current_station"]=p["current_station"]
+            if a["stops"] is None:a["stops"]=p["stops"]
+            a["source"]="official+position"
+        out.append(a)
+    # Without a trustworthy ID, avoid showing position rows as duplicate arrivals.
+    return sorted(out+[p for p in positions if train_key(p) is not None and train_key(p) not in used and (not arrivals or all(train_key(a) is not None for a in arrivals))],key=sort_key) if arrivals else positions
+
 def query_zone(directory,z):
     rows=[];errors=[]
     def fetch(provider,op,arg,parse):
@@ -184,8 +233,8 @@ def query_zone(directory,z):
             if not any(x["route"]==fb["route"] for x in found):rows.extend(fetch("bus","position",fb["route_id"],lambda xs:bus_positions(xs,b,fb)))
     for r in z.get("rail",[]):
         found=fetch("rail","realtimeStationArrival",r["station"],lambda xs:rail_arrivals(xs,r))
-        if not found and r.get("paths"):found=fetch("rail","realtimePosition",r["label"],lambda xs:rail_positions(xs,r))
-        rows.extend(found)
+        positions=fetch("rail","realtimePosition",r["label"],lambda xs:rail_positions(xs,r)) if r.get("paths") else []
+        rows.extend(merge_rail(found,positions))
     return dict(rows=sorted(rows,key=sort_key)[:16],errors=list(dict.fromkeys(errors)),updated=int(time.time()))
 def query(store,data):
     directory=Path(store.path).parent;profiles=config(directory);w=window(store,profiles,int(time.time()))
@@ -202,6 +251,6 @@ if __name__=="__main__":
             for p in profiles:
                 for z in p["zones"]:
                     data=query_zone(args.data,z);print(p["id"],z["id"],"조회",len(data["rows"]),"건")
-                    for r in data["rows"]:print(r["route"],r["stop"],r["destination"],"정거장",r["stops"],"초",r["seconds"],r["source"])
+                    for r in data["rows"]:print(r["route"],r["stop"],r["destination"],"현재역",r.get("current_station","-"),"정거장",r["stops"],"초",r["seconds"],r["source"])
                     for err in data["errors"]:print(err)
     except TransitError as e:print(str(e));raise SystemExit(1)

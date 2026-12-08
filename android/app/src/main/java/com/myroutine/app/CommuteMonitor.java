@@ -30,7 +30,7 @@ final class CommuteMonitor {
     static boolean enabled(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getBoolean("enabled",false);}
     static boolean permitted(Context c){return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED&&(Build.VERSION.SDK_INT<29||c.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)==PackageManager.PERMISSION_GRANTED);}
     static void disable(Context c){c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putBoolean("enabled",false).putString("status","사용자 중지").apply();c.getSystemService(NotificationManager.class).cancel(ID);}
-    void start(){main.post(expiry);worker.scheduleAtFixedRate(this::poll,0,60,TimeUnit.SECONDS);}
+    void start(){state("통학 감시 시작 · 서버 확인 중");main.post(expiry);worker.scheduleAtFixedRate(this::poll,0,60,TimeUnit.SECONDS);}
     private void state(String s){if(!closed)prefs.edit().putString("status",s).apply();}
     private void cancel(String s){notifications.cancel(ID);lastPost=0;state(s);}
     private boolean live(){return !closed&&enabled(context)&&permitted(context)&&identity.equals(DeadlineCache.identity(context));}
@@ -57,22 +57,22 @@ final class CommuteMonitor {
             String base=config.getString("address",""),token=config.getString("token","");
             JSONObject status=Api.request(context,base,token,"/api/commute/status",null);if(!live())return;
             JSONObject w=status.optJSONObject("active");
-            if(w==null){occurrence="";zone="";entered=false;cancel(status.optBoolean("configured")?"통학 일정 대기":"서버 개인 설정 없음");return;}
+            if(w==null){occurrence="";zone="";entered=false;JSONObject next=status.optJSONObject("next_window");String message=!status.optBoolean("configured")?"서버 개인 설정 없음":next==null?"일치하는 통학 일정 없음 · 제목/시간 확인":"다음 조회 시작: "+java.time.Instant.ofEpochSecond(next.optLong("begin")).atZone(DeadlineDay.KST).format(java.time.format.DateTimeFormatter.ofPattern("M/d HH:mm"));cancel(message);return;}
             String key=w.optString("occurrence");if(key.isEmpty()){cancel("일정 정보 오류");return;}
             String marker=identity+":"+key;
             if(!key.equals(occurrence)){occurrence=key;zone="";entered=marker.equals(prefs.getString("entered",""));cancel("통학 일정 확인 중");}
             if(marker.equals(prefs.getString("finished",""))){cancel("이 일정 조회 종료");return;}
-            Location loc=fix();if(!live())return;if(!valid(loc)){cancel("정확한 위치 확인 대기");return;}
+            state("통학 일정 감지 · 위치 확인 중");Location loc=fix();if(!live())return;if(!valid(loc)){cancel("위치 확인 실패 · GPS 켜짐/정확도 확인");return;}
             float[] d=new float[1];Location.distanceBetween(loc.getLatitude(),loc.getLongitude(),w.getDouble("lat"),w.getDouble("lon"),d);
             JSONArray zones=w.getJSONArray("zones");String selected="";
             for(int i=0;i<zones.length();i++){JSONObject z=zones.getJSONObject(i);if(d[0]<z.getDouble("radius")){selected=z.getString("id");break;}}
-            if(selected.isEmpty()){if(entered)prefs.edit().putString("finished",marker).apply();cancel(entered?"범위 이탈 · 이 일정 조회 종료":"지정 범위 진입 대기");return;}
+            if(selected.isEmpty()){double outer=zones.getJSONObject(zones.length()-1).getDouble("radius");boolean definitelyOutside=d[0]-loc.getAccuracy()>=outer;if(entered&&definitelyOutside)prefs.edit().putString("finished",marker).apply();cancel(entered&&definitelyOutside?"범위 이탈 · 이 일정 조회 종료":definitelyOutside?"지정 범위 진입 대기":"경계 위치 확인 대기");return;}
             entered=true;prefs.edit().putString("entered",marker).apply();
             if(!selected.equals(zone)){zone=selected;cancel("교통정보 영역 변경");}
-            JSONObject data=Api.request(context,base,token,"/api/commute/query",new JSONObject().put("profile",w.getString("profile")).put("occurrence",key).put("zone",selected));
+            state("지정 범위 확인 · 교통 API 조회 중");JSONObject data=Api.request(context,base,token,"/api/commute/query",new JSONObject().put("profile",w.getString("profile")).put("occurrence",key).put("zone",selected));
             if(!live())return;if(!data.optBoolean("active")){cancel("일정 종료 또는 변경");return;}
             show(w.optString("label","통학 교통정보"),data);
-        }catch(InterruptedException e){Thread.currentThread().interrupt();cancel("위치 조회 중지");}catch(Exception e){cancel("교통정보 연결/설정 확인 필요");}
+        }catch(InterruptedException e){Thread.currentThread().interrupt();cancel("위치 조회 중지");}catch(Exception e){String msg=e.getMessage();cancel("HTTP 404".equals(msg)?"서버 버전 확인 · 통학 API 없음":"교통정보 연결/설정 확인 필요 · "+e.getClass().getSimpleName());}
     }
     private void show(String title,JSONObject data){
         JSONArray rows=data.optJSONArray("rows"),errors=data.optJSONArray("errors");ArrayList<String> lines=new ArrayList<>();
@@ -81,6 +81,7 @@ final class CommuteMonitor {
             line.append(" · ").append(r.optString("stop")).append(" · ");
             if(!r.isNull("seconds"))line.append((r.optLong("seconds")+59)/60).append("분 ");
             if(!r.isNull("stops"))line.append(r.optInt("stops")).append("정거장 전");
+            String current=r.optString("current_station","");if(!current.isEmpty())line.append(" · 현재 ").append(current);
             if("position".equals(r.optString("source")))line.append(" (위치 기준)");
             lines.add(line.toString());
         }
@@ -91,6 +92,7 @@ final class CommuteMonitor {
         PendingIntent stop=PendingIntent.getService(context,97,new Intent(context,ReminderService.class).setAction("STOP_COMMUTE"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         if(!live())return;
         Notification n=new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_bell).setContentTitle(title).setContentText(lines.get(0)).setStyle(new Notification.BigTextStyle().bigText(String.join("\n",lines))).setOnlyAlertOnce(true).setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setTimeoutAfter(90000).addAction(new Notification.Action.Builder(null,"통학 알림 끄기",stop).build()).build();
+        if(!notifications.areNotificationsEnabled()||notifications.getNotificationChannel(CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE){cancel("통학 교통정보 알림 채널 차단 · 앱 알림 설정 확인");return;}
         notifications.notify(ID,n);lastPost=SystemClock.elapsedRealtime();state("교통정보 조회 중 · "+(rows==null?0:rows.length())+"건");if(!live())notifications.cancel(ID);
     }
     void close(){closed=true;main.removeCallbacks(expiry);worker.shutdownNow();notifications.cancel(ID);}

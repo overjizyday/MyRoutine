@@ -49,6 +49,7 @@ public class ReminderService extends Service {
         Notification n=ongoing("서버 연결 확인 중");locationForeground=false;
         if(Build.VERSION.SDK_INT>=29){int type=Build.VERSION.SDK_INT>=34?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE:0;
             if(CommuteMonitor.enabled(this)&&CommuteMonitor.permitted(this))try{startForeground(1,n,type|android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);locationForeground=true;return;}catch(SecurityException ignored){}
+            if(CommuteMonitor.enabled(this))getSharedPreferences(CommuteMonitor.PREFS,MODE_PRIVATE).edit().putString("status","위치 수신 서비스 시작 불가 · 통학 메뉴에서 다시 연결").apply();
             startForeground(1,n,type);
         }else{startForeground(1,n);locationForeground=CommuteMonitor.enabled(this)&&CommuteMonitor.permitted(this);}
     }
