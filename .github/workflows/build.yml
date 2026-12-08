@@ -66,6 +66,11 @@ jobs:
           mkdir -p /tmp/alert-tests
           javac -d /tmp/alert-tests android/app/src/main/java/com/myroutine/app/ScheduleAlertPolicy.java android/tests/ScheduleAlertPolicyTest.java
           java -cp /tmp/alert-tests com.myroutine.app.ScheduleAlertPolicyTest
+      - name: Test private ledger notification parser
+        run: |
+          mkdir -p /tmp/ledger-tests
+          javac -d /tmp/ledger-tests android/app/src/main/java/com/myroutine/app/LedgerParser.java android/tests/LedgerParserTest.java
+          java -cp /tmp/ledger-tests com.myroutine.app.LedgerParserTest
       - name: Build and lint APK
         working-directory: android
         env:

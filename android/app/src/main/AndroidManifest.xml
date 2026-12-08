@@ -56,6 +56,10 @@
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
         </receiver>
         <receiver android:name=".DndExpiryReceiver" android:exported="false" />
+        <activity android:name=".LedgerActivity" android:exported="false" />
+        <service android:name=".LedgerListener" android:label="MyRoutine 가계부" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
         <activity android:name=".CommuteActivity" android:exported="false" />
         <activity android:name=".FocusActivity" android:exported="false" />
         <activity android:name=".ThemeActivity" android:exported="false" />
