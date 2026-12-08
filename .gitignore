@@ -7,3 +7,9 @@ token.txt
 local.properties
 *.jks
 *.keystore
+
+.env
+*.env
+!.env.example
+commute.json
+secrets/

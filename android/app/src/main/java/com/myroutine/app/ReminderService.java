@@ -13,6 +13,7 @@ public class ReminderService extends Service {
     static final String SERVICE="routine-service", ALERTS="routine-alerts";
     private FocusMonitor focus;private volatile JSONObject currentSchedule;private volatile long currentChecked;private volatile String currentIdentity="";private final Handler main=new Handler(Looper.getMainLooper());private final Runnable progressTick=new Runnable(){public void run(){if(!running)return;getSystemService(NotificationManager.class).notify(1,ongoing(config.getString("status","서버 연결 확인 중")));main.postDelayed(this,1000);}};
     private ScheduledExecutorService widgetWorker;
+    private CommuteMonitor commute; private boolean locationForeground;
     private ScheduledExecutorService worker; private SharedPreferences config,seen; private volatile boolean running;
     static void channels(Context c){NotificationManager m=c.getSystemService(NotificationManager.class);m.createNotificationChannel(new NotificationChannel(SERVICE,"서버 연결 상태",NotificationManager.IMPORTANCE_LOW));NotificationChannel a=new NotificationChannel(ALERTS,"예약 알림",NotificationManager.IMPORTANCE_HIGH);a.enableVibration(true);m.createNotificationChannel(a);}
     @Override public void onCreate(){super.onCreate();channels(this);config=getSharedPreferences("config",MODE_PRIVATE);seen=getSharedPreferences("seen",MODE_PRIVATE);clearOldScheduleAlerts();}
@@ -44,10 +45,18 @@ public class ReminderService extends Service {
         }
         return n.addAction(new Notification.Action.Builder(null,"중지",stop).build()).build();
     }
-    @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"STOP_FOCUS".equals(intent.getAction())){if(focus!=null){focus.disable();return START_STICKY;}SharedPreferences fp=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);fp.edit().putBoolean("enabled",false).putLong("revision",fp.getLong("revision",0)+1).putLong("deadline",0).putLong("end_at",0).putString("status","집중 모드 꺼짐").apply();FocusDnd.release(this);stopSelf();return START_NOT_STICKY;}
+    private void foreground(){
+        Notification n=ongoing("서버 연결 확인 중");locationForeground=false;
+        if(Build.VERSION.SDK_INT>=29){int type=Build.VERSION.SDK_INT>=34?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE:0;
+            if(CommuteMonitor.enabled(this)&&CommuteMonitor.permitted(this))try{startForeground(1,n,type|android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);locationForeground=true;return;}catch(SecurityException ignored){}
+            startForeground(1,n,type);
+        }else{startForeground(1,n);locationForeground=CommuteMonitor.enabled(this)&&CommuteMonitor.permitted(this);}
+    }
+    @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"STOP_COMMUTE".equals(intent.getAction())){CommuteMonitor.disable(this);if(commute!=null){commute.close();commute=null;}if(!running){stopSelf();return START_NOT_STICKY;}foreground();return START_STICKY;}if(intent!=null&&"STOP_FOCUS".equals(intent.getAction())){if(focus!=null){focus.disable();return START_STICKY;}SharedPreferences fp=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);fp.edit().putBoolean("enabled",false).putLong("revision",fp.getLong("revision",0)+1).putLong("deadline",0).putLong("end_at",0).putString("status","집중 모드 꺼짐").apply();FocusDnd.release(this);stopSelf();return START_NOT_STICKY;}
         if(intent!=null&&"STOP".equals(intent.getAction())){config.edit().putBoolean("reception_requested",false).apply();running=false;stopSelf();return START_NOT_STICKY;}
         if(intent==null&&!config.getBoolean("reception_requested",false)){stopSelf();return START_NOT_STICKY;}
-        startForeground(1,ongoing("서버 연결 확인 중"));config.edit().putBoolean("reception_requested",true).apply();if(worker==null){running=true;main.post(progressTick);worker=Executors.newSingleThreadScheduledExecutor();worker.scheduleWithFixedDelay(this::poll,0,10,TimeUnit.SECONDS);focus=new FocusMonitor(this);focus.start();widgetWorker=Executors.newSingleThreadScheduledExecutor();widgetWorker.scheduleWithFixedDelay(this::syncWidget,0,5,TimeUnit.MINUTES);}return START_STICKY;}
+        foreground();if(locationForeground&&commute==null){commute=new CommuteMonitor(this);commute.start();}else if(!locationForeground&&commute!=null){commute.close();commute=null;}
+        config.edit().putBoolean("reception_requested",true).apply();if(worker==null){running=true;main.post(progressTick);worker=Executors.newSingleThreadScheduledExecutor();worker.scheduleWithFixedDelay(this::poll,0,10,TimeUnit.SECONDS);focus=new FocusMonitor(this);focus.start();widgetWorker=Executors.newSingleThreadScheduledExecutor();widgetWorker.scheduleWithFixedDelay(this::syncWidget,0,5,TimeUnit.MINUTES);}return START_STICKY;}
     private void state(String s){if(!running)return;config.edit().putString("status",s).apply();getSystemService(NotificationManager.class).notify(1,ongoing(s));}
     private void syncWidget(){
         if(!running)return;
@@ -102,6 +111,6 @@ public class ReminderService extends Service {
         long cutoff=System.currentTimeMillis()-7*86400000L;SharedPreferences.Editor edit=seen.edit();for(java.util.Map.Entry<String,?> e:seen.getAll().entrySet())if(e.getValue() instanceof Long&&(Long)e.getValue()<cutoff)edit.remove(e.getKey());edit.apply();
         state("연결 정상 · "+new SimpleDateFormat("HH:mm:ss",Locale.getDefault()).format(new Date()));
     }catch(Exception e){state("연결/수신 실패 · "+e.getClass().getSimpleName()+" · "+(e.getMessage()==null?"":e.getMessage()));}}
-    @Override public void onDestroy(){running=false;clearOldScheduleAlerts();main.removeCallbacks(progressTick);if(focus!=null){focus.close();focus=null;}if(worker!=null)worker.shutdownNow();if(widgetWorker!=null)widgetWorker.shutdownNow();config.edit().putString("status","수신 중지됨").apply();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+    @Override public void onDestroy(){running=false;if(commute!=null){commute.close();commute=null;}clearOldScheduleAlerts();main.removeCallbacks(progressTick);if(focus!=null){focus.close();focus=null;}if(worker!=null)worker.shutdownNow();if(widgetWorker!=null)widgetWorker.shutdownNow();config.edit().putString("status","수신 중지됨").apply();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
     @Override public IBinder onBind(Intent i){return null;}
 }

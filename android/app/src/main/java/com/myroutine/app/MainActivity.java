@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
     }
     private void choose(LocalDate d){selected=d;items=new JSONArray();renderAgenda();render();loadAgenda();}
     private void drawer(){
-        String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정"};
+        String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정","통학 교통정보"};
         Dialog drawer=new Dialog(this);ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);int pad=RoutineUi.dp(this,16);panel.setPadding(pad,pad,pad,pad);panel.setBackgroundColor(RoutineUi.BG);
         RoutineUi.label(panel,"MyRoutine",27);RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);RoutineUi.label(panel,SettingsSync.status(),13);
         RoutineUi.button(panel,"닫기").setOnClickListener(v->drawer.dismiss());
@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
             case 10:prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().putString("status","수신 중지됨").apply();break;
             case 11:new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().remove("address").remove("token").putString("status","인증 해제").apply();ScheduleWake.clearIdentity(this);requestId++;loading=false;items=new JSONArray();renderAgenda();render();agendaStatus.setText("메뉴에서 서버를 연결하세요.");}).show();break;
             case 12:startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));break;
+            case 13:go(CommuteActivity.class);break;
             }});}
         Window window=drawer.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.START|Gravity.TOP);}
         drawer.show();if(window!=null)window.setLayout(Math.min(RoutineUi.dp(this,330),(int)(getResources().getDisplayMetrics().widthPixels*.87)),WindowManager.LayoutParams.MATCH_PARENT);

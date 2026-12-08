@@ -2,6 +2,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
@@ -52,13 +56,14 @@
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
         </receiver>
         <receiver android:name=".DndExpiryReceiver" android:exported="false" />
+        <activity android:name=".CommuteActivity" android:exported="false" />
         <activity android:name=".FocusActivity" android:exported="false" />
         <activity android:name=".ThemeActivity" android:exported="false" />
         <activity android:name=".TimetableActivity" android:exported="false" />
         <activity android:name=".CalendarActivity" android:exported="false" />
         <activity android:name=".BlockActivity" android:exported="false" />
         <activity android:name=".ScheduleActivity" android:exported="false" />
-        <service android:name=".ReminderService" android:exported="false" android:foregroundServiceType="specialUse">
+        <service android:name=".ReminderService" android:exported="false" android:foregroundServiceType="specialUse|location">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started continuous private-server personal reminder reception over Tailscale, with visible stop control" />
         </service>
     </application>
