@@ -7,7 +7,6 @@ import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.os.*;
-import java.time.ZoneId;
 import java.text.DateFormat;
 import java.util.Date;
 
@@ -29,11 +28,26 @@ final class WatchAlarms {
     private static void cancel(Context c,String action){PendingIntent pi=alarm(c,action,0,PendingIntent.FLAG_NO_CREATE);if(pi!=null){c.getSystemService(AlarmManager.class).cancel(pi);pi.cancel();}}
     static void cancelWake(Context c){cancel(c,START);cancel(c,WAKE);c.stopService(new Intent(c,SmartWakeService.class));prefs(c).edit().putLong("next_wake",0).apply();}
     static String format(long t){return t>0?DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(t)):"예약 없음";}
+    // A wake occurrence is handled once, even if the phone backup rings later.
+    static void afterWake(Context c,long occurrence,long ringAt){
+        SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
+        if(!WatchRules.newWakeEvent(now,occurrence,ringAt,p.getLong("battery_wake_occurrence",0)))return;
+        boolean enabled=p.getBoolean("battery",false);
+        p.edit().putLong("battery_wake_occurrence",occurrence).putLong("battery_ring_at",enabled?ringAt:0).commit();
+        batterySchedule(c);
+    }
     @SuppressLint("ScheduleExactAlarm") static void batterySchedule(Context c){
-        cancel(c,BATTERY);SharedPreferences p=prefs(c);if(!p.getBoolean("battery",false)){p.edit().putLong("next_battery",0).apply();return;}
-        long due=WatchRules.next(System.currentTimeMillis(),7,5,ZoneId.systemDefault());
+        cancel(c,BATTERY);SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
+        long due=p.getBoolean("battery",false)?WatchRules.batteryDue(now,p.getLong("battery_ring_at",0)):0;
+        // Do not reuse old versions' fixed 07:05 reservation or replay a stale check.
+        if(due==0){p.edit().putLong("next_battery",0).remove("battery_ring_at").apply();return;}
         AlarmManager am=c.getSystemService(AlarmManager.class);
-        try{if(exact(c))am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));p.edit().putLong("next_battery",due).apply();}catch(RuntimeException e){p.edit().putLong("next_battery",0).apply();}
+        long trigger=Math.max(now+250,due);
+        try{
+            p.edit().putLong("next_battery",due).commit();
+            if(exact(c))am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,trigger,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,trigger,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));
+        }catch(RuntimeException e){p.edit().putLong("next_battery",0).putString("battery_status","충전 확인 예약 실패 · 권한 확인").apply();}
     }
     static long[] sleepEnds(SharedPreferences p){String raw=p.getString("sleep_ends","");if(raw.isEmpty())return new long[0];try{return java.util.Arrays.stream(raw.split(",")).mapToLong(Long::parseLong).toArray();}catch(NumberFormatException e){return new long[0];}}
     @SuppressLint("ScheduleExactAlarm") static void wakeSchedule(Context c){
@@ -52,12 +66,16 @@ final class WatchAlarms {
     }
     static void restore(Context c){prefs(c).edit().putLong("next_wake",0).apply();batterySchedule(c);wakeSchedule(c);}
     @SuppressLint("MissingPermission") static void batteryAlert(Context c,long due){
-        SharedPreferences p=prefs(c);if(!p.getBoolean("battery",false)||due!=p.getLong("next_battery",0))return;
+        SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
+        if(!p.getBoolean("battery",false)||due==0||due!=p.getLong("next_battery",0)||due!=p.getLong("battery_ring_at",0)+WatchRules.BATTERY_DELAY)return;
+        if(now<due){batterySchedule(c);return;}
+        if(!p.edit().putLong("next_battery",0).remove("battery_ring_at").commit())return;
+        if(now-due>WatchRules.BATTERY_GRACE)return;
         Intent b=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         int level=-1;boolean charging=false;
         if(b!=null){int raw=b.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=b.getIntExtra(BatteryManager.EXTRA_SCALE,0),s=b.getIntExtra(BatteryManager.EXTRA_STATUS,-1);if(raw>=0&&scale>0)level=raw*100/scale;charging=s==BatteryManager.BATTERY_STATUS_CHARGING||s==BatteryManager.BATTERY_STATUS_FULL||b.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;}
-        if(WatchRules.charge(level,charging)&&notifications(c)){channels(c);c.getSystemService(NotificationManager.class).notify(51,new Notification.Builder(c,CHARGE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle("워치를 충전하세요").setContentText("배터리 "+level+"% · 오전 7:05 확인").setContentIntent(open(c)).setAutoCancel(true).build());}
-        p.edit().putString("battery_status",level>=0?"최근 확인 "+level+"%"+(charging?" · 충전 중":""):"잔량 확인 실패").apply();batterySchedule(c);
+        if(WatchRules.charge(level,charging)&&notifications(c)){channels(c);c.getSystemService(NotificationManager.class).notify(51,new Notification.Builder(c,CHARGE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle("워치를 충전하세요").setContentText("배터리 "+level+"% · 기상 알람 후 확인").setContentIntent(open(c)).setAutoCancel(true).build());}
+        p.edit().putString("battery_status",level>=0?"최근 확인 "+level+"%"+(charging?" · 충전 중":""):"잔량 확인 실패").apply();
     }
     @SuppressLint("MissingPermission") static void ring(Context c,long due,boolean early){
         SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
@@ -67,6 +85,7 @@ final class WatchAlarms {
         channels(c);PendingIntent dismiss=PendingIntent.getBroadcast(c,44,new Intent(c,WatchReceiver.class).setAction(DISMISS),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         c.getSystemService(NotificationManager.class).notify(52,new Notification.Builder(c,WAKE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle(early?"스마트 기상":"기상 시간").setContentText(early?"움직임·심박 변화 감지 · 수면 단계 추정":"목표 시각 도달").setCategory(Notification.CATEGORY_ALARM).setContentIntent(open(c)).addAction(new Notification.Action.Builder(null,"끄기",dismiss).build()).setAutoCancel(true).build());
         p.edit().putLong("last_fired",due).putLong("next_wake",0).putString("last_result",(early?"조기 기상 추정":"목표 시각 기상")+" · "+format(now)).commit();
+        afterWake(c,due,now);
         cancel(c,START);cancel(c,WAKE);c.stopService(new Intent(c,SmartWakeService.class));wakeSchedule(c);
     }
 }

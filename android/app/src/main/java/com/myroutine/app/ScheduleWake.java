@@ -112,7 +112,7 @@ final class ScheduleWake {
         if(!enabled(c)||!sameIdentity(c)||due==0||due!=p.getLong("linked_next",0))return;
         if(!p.edit().putLong("linked_next",0).putLong("linked_cached",0).putString("linked_status","수면 종료 알람 처리 · 다음 일정 확인 대기").commit())return;
         if(now>=due-1000&&now-due<=GRACE&&WakeAlarm.notifications(c)){
-            try{c.startForegroundService(new Intent(c,WakeSoundService.class).setAction("RING"));}
+            try{c.startForegroundService(new Intent(c,WakeSoundService.class).setAction("RING").putExtra("due",due));}
             catch(RuntimeException e){p.edit().putString("play_status","수면 종료 알람 재생 실패 · "+e.getClass().getSimpleName()).apply();}
         }else p.edit().putString("play_status","지난 알람 또는 알림 권한 미허용 · 건너뜀").apply();
         refresh(c);

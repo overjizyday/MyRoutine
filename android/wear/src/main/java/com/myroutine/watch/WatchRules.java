@@ -14,6 +14,15 @@ final class WatchRules {
         for(long due:ends){if(due<=fired)continue;if(due==pending&&due<=now&&now-due<=120000)return due;if(due>now&&(next==0||due<next))next=due;}
         return next;
     }
+    static final long BATTERY_DELAY=5*60*1000L, BATTERY_GRACE=10*60*1000L;
+    static long batteryDue(long now,long ringAt){
+        if(ringAt<=0||ringAt>now+1000)return 0;
+        long due=ringAt+BATTERY_DELAY;
+        return now-due<=BATTERY_GRACE?due:0;
+    }
+    static boolean newWakeEvent(long now,long occurrence,long ringAt,long previous){
+        return occurrence>previous&&occurrence>0&&ringAt>=occurrence-WINDOW&&ringAt<=occurrence+BATTERY_GRACE&&batteryDue(now,ringAt)>0;
+    }
     static boolean charge(int level,boolean charging){return level>=0&&level<=70&&!charging;}
     static boolean earlyWindow(long now,long due){return now>=due-WINDOW&&now<due;}
     static boolean candidate(int motionSamples,int moving,int hrSamples,double hr,double baseline){

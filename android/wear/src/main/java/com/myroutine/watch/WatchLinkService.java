@@ -6,8 +6,12 @@ import android.os.Looper;
 import com.google.android.gms.wearable.*;
 import java.util.Arrays;
 public class WatchLinkService extends WearableListenerService {
-    static final String PATH="/myroutine/sleep-ends-v2";
+    static final String PATH="/myroutine/sleep-ends-v2", RING="/myroutine/wake-rang-v1";
     static void apply(Context context,DataItem item){
+        if(RING.equals(item.getUri().getPath())){
+            DataMap ring=DataMapItem.fromDataItem(item).getDataMap();long due=ring.getLong("due",0),actual=ring.getLong("ring_at",0);
+            Context c=context.getApplicationContext();new Handler(Looper.getMainLooper()).post(()->WatchAlarms.afterWake(c,due,actual));return;
+        }
         if(!PATH.equals(item.getUri().getPath()))return;
         DataMap map=DataMapItem.fromDataItem(item).getDataMap();
         long stamp=map.getLong("synced_at",0);long[] ends=map.getLongArray("ends");

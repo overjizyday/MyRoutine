@@ -19,9 +19,9 @@ public class WatchActivity extends Activity {
         int pad=(int)(24*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);scroll.addView(root);setContentView(scroll);
         if(Build.VERSION.SDK_INT>=35){scroll.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(s.left,s.top,s.right,s.bottom);return i;});scroll.requestApplyInsets();}
         label(root,"MyRoutine Watch",19);state=label(root,"",13);
-        Switch battery=new Switch(this);battery.setText("07:05 충전 알림");battery.setChecked(p.getBoolean("battery",false));root.addView(battery);
+        Switch battery=new Switch(this);battery.setText("기상 후 충전 알림");battery.setChecked(p.getBoolean("battery",false));root.addView(battery);
         battery.setOnCheckedChangeListener((v,on)->{p.edit().putBoolean("battery",on).apply();WatchAlarms.batterySchedule(this);if(on)notificationPermission();render();});
-        label(root,"70% 이하 · 충전 중 제외",12);
+        label(root,"기상 알람 5분 뒤 · 70% 이하 · 충전 중 제외",12);
         Switch smart=new Switch(this);smart.setText("스마트 기상 (실험)");smart.setChecked(p.getBoolean("smart",false));root.addView(smart);
         smart.setOnCheckedChangeListener((v,on)->{p.edit().putBoolean("smart",on).apply();if(on)notificationPermission();WatchAlarms.wakeSchedule(this);render();});
         button(root,"수면 일정 동기화",()->{WatchLinkService.refresh(this);toast("휴대폰의 최신 수면 일정 확인");});
@@ -41,7 +41,7 @@ public class WatchActivity extends Activity {
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void notificationPermission(){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},80);}
     private void render(){
-        state.setText("다음 충전 확인: "+WatchAlarms.format(p.getLong("next_battery",0))+"\n"+p.getString("battery_status","잔량 확인 대기")+"\n다음 기상: "+WatchAlarms.format(p.getLong("next_wake",0))+"\n"+p.getString("last_result","")+"\n"+p.getString("status","수면 일정 동기화 대기")+"\n동기화: "+WatchAlarms.format(p.getLong("sleep_synced_at",0))+"\n알람 "+(WatchAlarms.exact(this)?"허용":"미허용")+" · 알림 "+(WatchAlarms.notifications(this)?"허용":"미허용")+"\n심박 "+(WatchAlarms.sensors(this)?"백그라운드 허용":"권한 필요 · 정시 알람만"));
+        state.setText("다음 충전 확인: "+(p.getLong("next_battery",0)>0?WatchAlarms.format(p.getLong("next_battery",0)):p.getBoolean("battery",false)?"기상 알람 대기":"꺼짐")+"\n"+p.getString("battery_status","잔량 확인 대기")+"\n다음 기상: "+WatchAlarms.format(p.getLong("next_wake",0))+"\n"+p.getString("last_result","")+"\n"+p.getString("status","수면 일정 동기화 대기")+"\n동기화: "+WatchAlarms.format(p.getLong("sleep_synced_at",0))+"\n알람 "+(WatchAlarms.exact(this)?"허용":"미허용")+" · 알림 "+(WatchAlarms.notifications(this)?"허용":"미허용")+"\n심박 "+(WatchAlarms.sensors(this)?"백그라운드 허용":"권한 필요 · 정시 알람만"));
     }
     @Override protected void onResume(){super.onResume();WatchLinkService.refresh(this);WatchAlarms.batterySchedule(this);WatchAlarms.wakeSchedule(this);handler.removeCallbacks(refresh);handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}

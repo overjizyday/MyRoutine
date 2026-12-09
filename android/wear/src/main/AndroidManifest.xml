@@ -30,6 +30,7 @@
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED"/>
                 <data android:scheme="wear" android:host="*" android:path="/myroutine/sleep-ends-v2"/>
+                <data android:scheme="wear" android:host="*" android:path="/myroutine/wake-rang-v1"/>
             </intent-filter>
         </service>
     </application>

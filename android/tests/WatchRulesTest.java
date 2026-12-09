@@ -17,6 +17,16 @@ public class WatchRulesTest{
         check(WatchRules.nextSleepEnd(now+30000,0,now,new long[]{now,end2})==now);
         check(WatchRules.nextSleepEnd(now+180000,0,now,new long[]{now,end2})==end2);
         check(WatchRules.nextSleepEnd(now,0,end2,new long[]{end3})==end3);
+        long ring=now-15*60000L;
+        check(WatchRules.batteryDue(ring,ring)==ring+300000);
+        check(WatchRules.batteryDue(ring+60000,ring)==ring+300000);
+        check(WatchRules.batteryDue(ring+15*60000L+1,ring)==0);
+        check(WatchRules.batteryDue(now,0)==0);
+        check(WatchRules.newWakeEvent(ring,now,ring,0));
+        check(!WatchRules.newWakeEvent(now,now,now,now));
+        check(WatchRules.newWakeEvent(now,now,now,0));
+        check(!WatchRules.newWakeEvent(now,now-86400000L,now-86400000L,0));
+        check(!WatchRules.newWakeEvent(now,now+86400000L,now,0));
         System.out.println("Watch alarm and experimental signal rules: OK");
     }
 }

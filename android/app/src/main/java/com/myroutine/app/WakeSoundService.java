@@ -15,7 +15,8 @@ public class WakeSoundService extends Service {
     private MediaPlayer player;
     private AudioManager audio;
     private AudioFocusRequest focus;
-    private boolean playing,preview,fallback,ringing;
+    private boolean playing,preview,fallback,ringing,watchReported;
+    private long occurrenceDue;
     private final Runnable timeout=()->finish("재생 시간 종료");
     private final AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
@@ -40,7 +41,7 @@ public class WakeSoundService extends Service {
         if(!"RING".equals(action)&&!"PREVIEW".equals(action)){stopSelf();return START_NOT_STICKY;}
         if(ringing&&"PREVIEW".equals(action))return START_NOT_STICKY;
         if(ringing&&"RING".equals(action))return START_NOT_STICKY;
-        release();preview="PREVIEW".equals(action);ringing=!preview;fallback=false;playing=true;
+        release();preview="PREVIEW".equals(action);ringing=!preview;fallback=false;playing=true;watchReported=false;occurrenceDue=intent.getLongExtra("due",0);
         channel(this);
         try{startForeground(NOTIFICATION,notice());}catch(RuntimeException e){finish("알림 시작 실패");return START_NOT_STICKY;}
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -76,6 +77,7 @@ public class WakeSoundService extends Service {
                 try{
                     float volume=Math.max(10,Math.min(70,WakeAlarm.prefs(this).getInt("volume",40)))/100f;
                     mp.setVolume(volume,volume);mp.start();status(preview?"미리듣기 중":"기상 알람 재생 중");
+                    if(!preview&&!watchReported&&occurrenceDue>0){watchReported=true;WatchLink.wakeRang(this,occurrenceDue,System.currentTimeMillis());}
                 }catch(RuntimeException e){failed(mp);}
             });
             p.setOnErrorListener((mp,w,x)->{failed(mp);return true;});
