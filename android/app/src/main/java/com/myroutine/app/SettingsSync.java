@@ -97,7 +97,7 @@ final class SettingsSync {
                 else e.putString(f,(String)value);
                 focusChanged|=k.startsWith("focus.");wakeChanged|=k.startsWith("wake.");deadlineChanged|=k.equals("ui.deadline_selection");
             }
-            if(focusChanged)fe.putLong("revision",focus.getLong("revision",0)+1).putLong("deadline",0).putLong("end_at",0);
+            if(focusChanged)fe.putLong("revision",focus.getLong("revision",0)+1);
             fe.apply();we.apply();ce.apply();
             meta.edit().putString("baseline:"+id,response.toString()).putLong("last_success",System.currentTimeMillis()).apply();
             if(wakeChanged){if(ScheduleWake.enabled(app))WakeAlarm.cancelPending(app);else if(wake.getBoolean("enabled",false))WakeAlarm.schedule(app);else WakeAlarm.cancelPending(app);}

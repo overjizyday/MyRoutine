@@ -71,6 +71,11 @@ jobs:
           mkdir -p /tmp/ledger-tests
           javac -d /tmp/ledger-tests android/app/src/main/java/com/myroutine/app/LedgerParser.java android/tests/LedgerParserTest.java
           java -cp /tmp/ledger-tests com.myroutine.app.LedgerParserTest
+      - name: Test focus policy snapshot
+        run: |
+          mkdir -p /tmp/focus-tests
+          javac -d /tmp/focus-tests android/app/src/main/java/com/myroutine/app/FocusPolicy.java android/tests/FocusPolicyTest.java
+          java -cp /tmp/focus-tests com.myroutine.app.FocusPolicyTest
       - name: Build and lint APK
         working-directory: android
         env:

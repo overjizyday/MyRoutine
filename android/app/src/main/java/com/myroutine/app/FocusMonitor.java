@@ -16,6 +16,7 @@ final class FocusMonitor {
     private final FocusOverlay overlay;
     private final FocusDnd dnd;
     private boolean closed,busy;
+    private FocusPolicy session;
     private long nextPoll, endAt, leaseAt, appliedRevision=-1;
     private String connectionIdentity="";
     private String activeKey="";
@@ -33,10 +34,10 @@ final class FocusMonitor {
     }
     void start(){main.post(loop);}
     private void publish(String status,long deadline){
-        SharedPreferences.Editor e=settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt);if(deadline==0)e.remove("active_description").remove("active_title").remove("active_theme").remove("active_finish");e.apply();
+        SharedPreferences.Editor e=settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt);if(deadline==0)e.putLong("session_end",0).remove("active_description").remove("active_title").remove("active_theme").remove("active_finish");e.apply();
     }
     private void clear(String message,boolean notify){
-        dnd.clear();overlay.idle(message);activeKey="";endAt=0;leaseAt=0;publish(message,0);
+        dnd.clear();overlay.idle(message);session=null;activeKey="";endAt=0;leaseAt=0;publish(message,0);
         context.getSystemService(NotificationManager.class).cancel(41);
     }
     void disable(){
@@ -49,6 +50,15 @@ final class FocusMonitor {
         long now=SystemClock.elapsedRealtime(),revision=settings.getLong("revision",0);
         settings.edit().putLong("monitor_heartbeat",now).apply();
         String identity=DeadlineCache.identity(context);
+        if(session!=null&&session.active(now)){
+            // Current app policy is a snapshot; settings affect the next occurrence only.
+            if(revision!=appliedRevision){appliedRevision=revision;nextPoll=0;}
+            if(!identity.equals(connectionIdentity)){connectionIdentity=identity;leaseAt=0;nextPoll=0;}
+            if(settings.getBoolean("enabled",false)&&!busy&&now>=nextPoll){nextPoll=now+10000;poll(revision);}
+            publish("집중 중: "+settings.getString("active_title","집중 일정")+" · 현재 앱 제한 유지",endAt);
+            overlay.tick(endAt,endAt,session);dnd.update(activeKey,Math.min(endAt,leaseAt));main.postDelayed(loop,1000);return;
+        }
+        if(session!=null)clear("시간 블록 종료",true);
         if(!identity.equals(connectionIdentity)){connectionIdentity=identity;clear("서버 변경 · 확인 중",false);nextPoll=0;}
         if(revision!=appliedRevision){appliedRevision=revision;clear("설정 변경 · 확인 중",false);nextPoll=0;}
         if(!settings.getBoolean("enabled",false)){
@@ -60,7 +70,7 @@ final class FocusMonitor {
             }
             if(!busy&&now>=nextPoll){nextPoll=now+10000;poll(revision);}
         }
-        overlay.tick(endAt,leaseAt);dnd.update(activeKey,Math.min(endAt,leaseAt));
+        overlay.tick(endAt,leaseAt,session);dnd.update(activeKey,Math.min(endAt,leaseAt));
         main.postDelayed(loop,1000);
     }
     private void poll(long revision){
@@ -78,7 +88,8 @@ final class FocusMonitor {
                 if(closed||!settings.getBoolean("enabled",false)||revision!=settings.getLong("revision",0)
                     ||!base.equals(config.getString("address",""))||!token.equals(config.getString("token","")))return;
                 settings.edit().putLong("last_poll_elapsed",received).apply();
-                if(response==null){settings.edit().putString("poll_detail",error).apply();clear("서버 연결 실패 · 집중 모드 해제",true);return;}
+                if(response==null){settings.edit().putString("poll_detail",error).apply();if(session!=null&&session.active(received)){leaseAt=0;return;}clear("서버 연결 실패 · 집중 모드 해제",true);return;}
+                if(session!=null&&session.active(received)){leaseAt=received+25000;settings.edit().putString("poll_detail",response.optString("version","서버")+" · 현재 집중 정책 유지").apply();return;}
                 JSONObject block=null;
                 JSONArray candidates=response.optJSONArray("active_blocks");
                 if(candidates!=null){
@@ -106,9 +117,10 @@ final class FocusMonitor {
                 boolean changed=!key.equals(activeKey);
                 if(changed&&!activeKey.isEmpty())clear("이전 시간 블록 종료",true);
                 activeKey=key;endAt=received+remaining*1000;leaseAt=received+25000;
+                if(FocusOverlay.usageGranted(context)&&android.provider.Settings.canDrawOverlays(context))session=new FocusPolicy(settings.getStringSet("allowed",java.util.Collections.emptySet()),settings.getStringSet("blocked",java.util.Collections.emptySet()),settings.getBoolean("block_secure_folder",true),endAt);
                 if(SystemClock.elapsedRealtime()>=Math.min(endAt,leaseAt)){clear("시간 블록 종료",false);return;}
                 String title=isNight?"취침 시간":block.optString("theme")+" · "+block.optString("title");
-                settings.edit().putString("active_description",block.optString("description","")).putString("active_title",block.optString("title")).putString("active_theme",block.optString("theme","")).putLong("active_finish",finish).apply();
+                settings.edit().putString("active_description",block.optString("description","")).putString("active_title",block.optString("title")).putString("active_theme",block.optString("theme","")).putLong("active_finish",finish).putLong("session_end",session==null?0:endAt).apply();
                 publish("집중 중: "+title,Math.min(endAt,leaseAt));
                 // A single current-schedule notification is maintained by ReminderService.
             });

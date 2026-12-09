@@ -88,10 +88,10 @@ final class FocusOverlay {
         return !foreground.isEmpty();
     }
     void idle(String reason){hide(reason);}
-    void tick(long end,long lease){
+    void tick(long end,long lease,FocusPolicy session){
         long now=SystemClock.elapsedRealtime();
         try{
-            if(!prefs.getBoolean("enabled",false)){reset("자동 집중 꺼짐");return;}
+            if(session==null&&!prefs.getBoolean("enabled",false)){reset("자동 집중 꺼짐");return;}
             if(end==0){
                 hide("자동 집중 대기");
                 PowerManager p=context.getSystemService(PowerManager.class);KeyguardManager k=context.getSystemService(KeyguardManager.class);
@@ -110,9 +110,9 @@ final class FocusOverlay {
             if(audio==null||audio.getMode()!=AudioManager.MODE_NORMAL){reset("통화 또는 오디오 보호");return;}
             refreshPackages(now);
             if(!updateForeground()){hide("전면 앱 확인 대기");return;}
-            Set<String> allowed=new HashSet<>(prefs.getStringSet("allowed",Collections.emptySet()));
-            if(essential.contains(foreground)||allowed.contains(foreground)){hide("허용 앱 또는 필수 기능");return;}
-            if(!launchable.contains(foreground)&&!homes.contains(foreground)){hide("일반 앱 영역 외 · 확인 불가");return;}
+            FocusPolicy policy=session!=null?session:new FocusPolicy(prefs.getStringSet("allowed",Collections.emptySet()),prefs.getStringSet("blocked",Collections.emptySet()),prefs.getBoolean("block_secure_folder",true),end);
+            Set<String> allowed=policy.shortcuts();
+            if(!policy.shouldBlock(foreground,essential.contains(foreground),launchable.contains(foreground),homes.contains(foreground))){hide("허용 앱 또는 필수 기능 / 확인 불가");return;}
             if(panel==null||!foreground.equals(shown)||!allowed.equals(shownAllowed)){
                 hide("집중 화면 갱신");show(foreground,allowed);
             }
@@ -153,7 +153,7 @@ final class FocusOverlay {
         remaining=new TextView(context);remaining.setTextSize(30);remaining.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));remaining.setTextColor(Color.WHITE);RoutineUi.append(layout,remaining,6,8);remaining.setGravity(Gravity.CENTER);
         ScrollView scroll=new ScrollView(context);LinearLayout apps=new LinearLayout(context);
         apps.setOrientation(LinearLayout.VERTICAL);scroll.addView(apps);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        descriptionButton=button(apps,"현재 일정 설명 보기 / 전체 복사",v->{long now=SystemClock.elapsedRealtime();if(prefs.getBoolean("enabled",false)&&prefs.getLong("deadline",0)>now&&prefs.getLong("end_at",0)>now)open(new Intent(context,FocusActivity.class).putExtra("show_description",true));});
+        descriptionButton=button(apps,"현재 일정 설명 보기 / 전체 복사",v->{long now=SystemClock.elapsedRealtime();if(prefs.getLong("deadline",0)>now&&prefs.getLong("end_at",0)>now)open(new Intent(context,FocusActivity.class).putExtra("show_description",true));});
         updateScheduleHeader();
         PackageManager pm=context.getPackageManager();
         TreeMap<String,Intent> shortcuts=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
