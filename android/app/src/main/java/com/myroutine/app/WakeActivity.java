@@ -103,7 +103,7 @@ public class WakeActivity extends Activity {
     }
     private TextView label(LinearLayout root,String text,int size){return RoutineUi.label(root,text,size);}
     private Button button(LinearLayout root,String text){return RoutineUi.button(root,text);}
-    private void watchAlarm(){new AlertDialog.Builder(this).setTitle("MyRoutine Watch").setMessage("휴대폰의 수면 일정 종료 시각이 워치에 자동 동기화됩니다. 수면 일정 종료 시 자동 알람을 켜고 워치에서 스마트 기상을 활성화하세요. 워치에는 별도 고정 기상 시간이 없습니다.\n"+prefs.getString("watch_sync_status","동기화 대기")).setNegativeButton("닫기",null).setPositiveButton("지금 동기화",(d,w)->{if(!ScheduleWake.enabled(this)){message("수면 일정 종료 시 자동 알람을 먼저 켜세요.");return;}ScheduleWake.refresh(this);message("수면 일정 확인 요청");}).show();}
+    private void watchAlarm(){new AlertDialog.Builder(this).setTitle("MyRoutine Watch").setMessage("휴대폰의 수면 일정 종료 시각이 워치에 자동 동기화됩니다. 수면 일정 종료 시 자동 알람을 켜고 워치에서 스마트 기상을 활성화하세요. 워치에는 별도 고정 기상 시간이 없습니다. 조기 기상 시 휴대폰 음악을 재생하고, 재생 성공 전에는 정시 알람을 유지합니다.\n"+prefs.getString("watch_sync_status","동기화 대기")).setNegativeButton("닫기",null).setPositiveButton("지금 동기화",(d,w)->{if(!ScheduleWake.enabled(this)){message("수면 일정 종료 시 자동 알람을 먼저 켜세요.");return;}ScheduleWake.refresh(this);message("수면 일정 확인 요청");}).show();}
     private void showClock(){clock.setText(String.format(java.util.Locale.ROOT,"알람 시간: %02d:%02d",hour,minute));}
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void requestNotifications(){

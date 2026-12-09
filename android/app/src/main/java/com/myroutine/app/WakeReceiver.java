@@ -5,6 +5,7 @@ import android.content.*;
 public class WakeReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c,Intent intent){
         String action=intent.getAction();
+        if(ScheduleWake.EARLY.equals(action)){ScheduleWake.fireEarly(c,intent);return;}
         if(ScheduleWake.FIRE.equals(action)){ScheduleWake.fire(c,intent);return;}
         if(!WakeAlarm.FIRE.equals(action)){
             if(Intent.ACTION_BOOT_COMPLETED.equals(action)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)

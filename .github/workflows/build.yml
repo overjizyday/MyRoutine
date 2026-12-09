@@ -86,6 +86,11 @@ jobs:
           mkdir -p /tmp/watch-tests
           javac -d /tmp/watch-tests android/wear/src/main/java/com/myroutine/watch/WatchRules.java android/tests/WatchRulesTest.java
           java -cp /tmp/watch-tests com.myroutine.watch.WatchRulesTest
+      - name: Test smart wake synchronization gate
+        run: |
+          mkdir -p /tmp/smart-wake-tests
+          javac -d /tmp/smart-wake-tests android/app/src/main/java/com/myroutine/app/SmartWakeGate.java android/tests/SmartWakeGateTest.java
+          java -cp /tmp/smart-wake-tests com.myroutine.app.SmartWakeGateTest
       - name: Build and lint APK
         working-directory: android
         env:

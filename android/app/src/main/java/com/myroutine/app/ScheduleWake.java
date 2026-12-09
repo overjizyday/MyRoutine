@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** User-enabled sleep-end alarm. One next occurrence is cached on this phone. */
 final class ScheduleWake {
-    static final String FIRE="com.myroutine.app.SCHEDULE_WAKE_FIRE";
+    static final String FIRE="com.myroutine.app.SCHEDULE_WAKE_FIRE", EARLY="com.myroutine.app.SCHEDULE_WAKE_EARLY";
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean fetching=new AtomicBoolean();
     private static final Handler main=new Handler(Looper.getMainLooper());
@@ -18,7 +18,12 @@ final class ScheduleWake {
     private static PendingIntent intent(Context c,long due,int flags){
         return PendingIntent.getBroadcast(c,171,new Intent(c,WakeReceiver.class).setAction(FIRE).putExtra("due",due),flags|PendingIntent.FLAG_IMMUTABLE);
     }
+    private static PendingIntent earlyIntent(Context c,long due,long actual,long revision,int flags){
+        return PendingIntent.getBroadcast(c,173,new Intent(c,WakeReceiver.class).setAction(EARLY).putExtra("due",due).putExtra("actual",actual).putExtra("revision",revision),flags|PendingIntent.FLAG_IMMUTABLE);
+    }
+    private static void cancelEarly(Context c){PendingIntent pi=earlyIntent(c,0,0,0,PendingIntent.FLAG_NO_CREATE);if(pi!=null){c.getSystemService(AlarmManager.class).cancel(pi);pi.cancel();}}
     private static void cancel(Context c){
+        cancelEarly(c);
         PendingIntent pi=intent(c,0,PendingIntent.FLAG_NO_CREATE);
         if(pi!=null){c.getSystemService(AlarmManager.class).cancel(pi);pi.cancel();}
         WakeAlarm.prefs(c).edit().putLong("linked_next",0).apply();
@@ -45,17 +50,40 @@ final class ScheduleWake {
         return !cfg.getString("address","").isEmpty()&&!cfg.getString("token","").isEmpty()&&
             DeadlineCache.identity(c).equals(WakeAlarm.prefs(c).getString("linked_identity",""));
     }
+    static void requestEarly(Context c,long due,long actual){
+        SharedPreferences p=WakeAlarm.prefs(c);long now=System.currentTimeMillis();
+        if(!enabled(c)||!sameIdentity(c)||!WakeAlarm.exact(c)||!WakeAlarm.notifications(c)||!SmartWakeGate.accept(now,due,actual,p.getLong("linked_next",0),p.getLong("linked_played",0)))return;
+        try{
+            // An exact user-requested alarm may start playback even while the phone sleeps.
+            PendingIntent open=PendingIntent.getActivity(c,172,new Intent(c,WakeActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+            c.getSystemService(AlarmManager.class).setAlarmClock(new AlarmManager.AlarmClockInfo(now+500,open),earlyIntent(c,due,actual,p.getLong("linked_revision",0),PendingIntent.FLAG_UPDATE_CURRENT));
+            p.edit().putString("play_status","워치 스마트 기상 신호 · 음악 시작 대기").apply();
+        }catch(RuntimeException e){p.edit().putString("play_status","워치 조기 알람 실패 · 정시 알람 유지").apply();}
+    }
+    static void fireEarly(Context c,Intent i){
+        SharedPreferences p=WakeAlarm.prefs(c);long due=i.getLongExtra("due",0),actual=i.getLongExtra("actual",0),now=System.currentTimeMillis();
+        if(!enabled(c)||!sameIdentity(c)||i.getLongExtra("revision",-1)!=p.getLong("linked_revision",0)||!WakeAlarm.notifications(c)||!SmartWakeGate.accept(now,due,actual,p.getLong("linked_next",0),p.getLong("linked_played",0)))return;
+        try{c.startForegroundService(new Intent(c,WakeSoundService.class).setAction("RING").putExtra("due",due).putExtra("smart_early",true));}
+        catch(RuntimeException e){p.edit().putString("play_status","워치 조기 재생 실패 · 정시 알람 유지").apply();}
+    }
+    static boolean earlyStillValid(Context c,long due){SharedPreferences p=WakeAlarm.prefs(c);return enabled(c)&&sameIdentity(c)&&due>0&&due==p.getLong("linked_next",0)&&!SmartWakeGate.played(due,p.getLong("linked_played",0));}
+    static void playbackStarted(Context c,long due){
+        if(!earlyStillValid(c,due))return;
+        SharedPreferences p=WakeAlarm.prefs(c);
+        if(!p.edit().putLong("linked_played",due).putLong("linked_cached",0).putString("linked_status","워치 스마트 기상 음악 재생 · 정시 중복 생략").commit())return;
+        cancel(c);refresh(c);
+    }
     static void restore(Context c){
         if(!enabled(c)){cancel(c);return;}
         SharedPreferences p=WakeAlarm.prefs(c);
         if(!sameIdentity(c)){clearIdentity(c);return;}
         long due=p.getLong("linked_cached",0);
-        if(due>System.currentTimeMillis())schedule(c,due,true);
+        if(due>System.currentTimeMillis()&&!SmartWakeGate.played(due,p.getLong("linked_played",0)))schedule(c,due,true);
         else{cancel(c);p.edit().putString("linked_status","다음 수면 일정 확인 대기").apply();}
     }
     private static void schedule(Context c,long due,boolean force){
         SharedPreferences p=WakeAlarm.prefs(c);long now=System.currentTimeMillis();
-        if(!enabled(c)||!sameIdentity(c)||due<=now){cancel(c);return;}
+        if(!enabled(c)||!sameIdentity(c)||due<=now||SmartWakeGate.played(due,p.getLong("linked_played",0))){cancel(c);return;}
         if(!WakeAlarm.exact(c)||!WakeAlarm.notifications(c)){
             cancel(c);p.edit().putString("linked_status","정확한 알람 및 알림 권한 필요").apply();return;
         }
@@ -85,7 +113,7 @@ final class ScheduleWake {
                 long now=System.currentTimeMillis(),server=out.optLong("server_time",0)*1000;
                 JSONArray items=out.optJSONArray("items");
                 if(items==null||server<=0||Math.abs(now-server)>120000){p.edit().putString("linked_status","서버 시간/응답 확인 필요 · 기존 예약 유지").apply();return;}
-                long previous=p.getLong("linked_next",0),next=0;
+                long previous=p.getLong("linked_next",0),next=0,played=p.getLong("linked_played",0);
                 boolean pending=false;java.util.TreeSet<Long> watchEnds=new java.util.TreeSet<>();
                 for(int i=0;i<items.length();i++){
                     JSONObject x=items.optJSONObject(i);if(x==null)continue;
@@ -93,6 +121,7 @@ final class ScheduleWake {
                     if(start<0||end<=start||end>server/1000+8*86400)continue;
                     long due=end*1000;
                     if(due>=now-GRACE)watchEnds.add(due);
+                    if(SmartWakeGate.played(due,played))continue;
                     if(due==previous&&now>=due&&now-due<=GRACE&&sameIdentity(c))pending=true;
                     if(due>now&&(next==0||due<next))next=due;
                 }
@@ -109,7 +138,7 @@ final class ScheduleWake {
     static void fire(Context c,Intent i){
         SharedPreferences p=WakeAlarm.prefs(c);
         long due=i.getLongExtra("due",0),now=System.currentTimeMillis();
-        if(!enabled(c)||!sameIdentity(c)||due==0||due!=p.getLong("linked_next",0))return;
+        if(!enabled(c)||!sameIdentity(c)||due==0||due!=p.getLong("linked_next",0)||SmartWakeGate.played(due,p.getLong("linked_played",0)))return;
         if(!p.edit().putLong("linked_next",0).putLong("linked_cached",0).putString("linked_status","수면 종료 알람 처리 · 다음 일정 확인 대기").commit())return;
         if(now>=due-1000&&now-due<=GRACE&&WakeAlarm.notifications(c)){
             try{c.startForegroundService(new Intent(c,WakeSoundService.class).setAction("RING").putExtra("due",due));}

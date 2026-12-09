@@ -12,7 +12,7 @@ import java.util.Date;
 
 final class WatchAlarms {
     static final String BATTERY="watch.BATTERY", START="watch.START", WAKE="watch.WAKE", DISMISS="watch.DISMISS";
-    static final String CHARGE_CHANNEL="watch-charge", WAKE_CHANNEL="watch-wake", MONITOR_CHANNEL="watch-monitor";
+    static final String CHARGE_CHANNEL="watch-charge", WAKE_CHANNEL="watch-wake-vibration-v2", MONITOR_CHANNEL="watch-monitor";
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("watch",Context.MODE_PRIVATE);}
     static boolean exact(Context c){return Build.VERSION.SDK_INT<31||c.getSystemService(AlarmManager.class).canScheduleExactAlarms();}
     static boolean notifications(Context c){return c.getSystemService(NotificationManager.class).areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED);}
@@ -20,7 +20,7 @@ final class WatchAlarms {
     static void channels(Context c){
         NotificationManager nm=c.getSystemService(NotificationManager.class);
         NotificationChannel ch=new NotificationChannel(CHARGE_CHANNEL,"워치 충전 알림",NotificationManager.IMPORTANCE_HIGH);ch.enableVibration(true);ch.setVibrationPattern(new long[]{0,300,200,300,200,500});ch.setSound(null,null);nm.createNotificationChannel(ch);
-        NotificationChannel w=new NotificationChannel(WAKE_CHANNEL,"스마트 기상 알람",NotificationManager.IMPORTANCE_HIGH);w.enableVibration(true);w.setVibrationPattern(new long[]{0,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700});w.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());nm.createNotificationChannel(w);
+        NotificationChannel w=new NotificationChannel(WAKE_CHANNEL,"스마트 기상 진동",NotificationManager.IMPORTANCE_HIGH);w.enableVibration(true);w.setVibrationPattern(new long[]{0,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700});w.setSound(null,new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());nm.createNotificationChannel(w);
         nm.createNotificationChannel(new NotificationChannel(MONITOR_CHANNEL,"스마트 기상 센서 확인",NotificationManager.IMPORTANCE_LOW));
     }
     static PendingIntent open(Context c){return PendingIntent.getActivity(c,40,new Intent(c,WatchActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
@@ -86,6 +86,7 @@ final class WatchAlarms {
         c.getSystemService(NotificationManager.class).notify(52,new Notification.Builder(c,WAKE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle(early?"스마트 기상":"기상 시간").setContentText(early?"움직임·심박 변화 감지 · 수면 단계 추정":"목표 시각 도달").setCategory(Notification.CATEGORY_ALARM).setContentIntent(open(c)).addAction(new Notification.Action.Builder(null,"끄기",dismiss).build()).setAutoCancel(true).build());
         p.edit().putLong("last_fired",due).putLong("next_wake",0).putString("last_result",(early?"조기 기상 추정":"목표 시각 기상")+" · "+format(now)).commit();
         afterWake(c,due,now);
+        if(early)PhoneWakeLink.send(c,due,now);
         cancel(c,START);cancel(c,WAKE);c.stopService(new Intent(c,SmartWakeService.class));wakeSchedule(c);
     }
 }
