@@ -33,6 +33,7 @@ final class FocusMonitor {
         publish("집중 모드 대기",0);
     }
     void start(){main.post(loop);}
+    void showFocusHome(){long now=SystemClock.elapsedRealtime(),deadline=session!=null&&session.active(now)?endAt:Math.min(endAt,leaseAt);if(!FocusHomeNavigation.available(now,endAt,deadline,settings.getLong("monitor_heartbeat",0),FocusOverlay.usageGranted(context)&&android.provider.Settings.canDrawOverlays(context))){android.widget.Toast.makeText(context,"현재 활성화된 집중 화면이 없습니다.",android.widget.Toast.LENGTH_SHORT).show();return;}overlay.requestHome();overlay.tick(endAt,deadline,session);}
     private void publish(String status,long deadline){
         SharedPreferences.Editor e=settings.edit().putString("status",status).putLong("deadline",deadline).putLong("end_at",deadline==0?0:endAt);if(deadline==0)e.putLong("session_end",0).remove("active_description").remove("active_title").remove("active_theme").remove("active_finish");e.apply();
     }

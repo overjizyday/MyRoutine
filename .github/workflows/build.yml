@@ -76,6 +76,11 @@ jobs:
           mkdir -p /tmp/focus-tests
           javac -d /tmp/focus-tests android/app/src/main/java/com/myroutine/app/FocusPolicy.java android/tests/FocusPolicyTest.java
           java -cp /tmp/focus-tests com.myroutine.app.FocusPolicyTest
+      - name: Test focus home navigation
+        run: |
+          mkdir -p /tmp/focus-home-tests
+          javac -d /tmp/focus-home-tests android/app/src/main/java/com/myroutine/app/FocusHomeNavigation.java android/tests/FocusHomeNavigationTest.java
+          java -cp /tmp/focus-home-tests com.myroutine.app.FocusHomeNavigationTest
       - name: Build and lint APK
         working-directory: android
         env:

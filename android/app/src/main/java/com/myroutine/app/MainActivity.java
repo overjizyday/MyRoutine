@@ -16,7 +16,7 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
-    private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone,currentDescription;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion;
+    private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone,currentDescription,focusHome;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion;
     private LinearLayout agenda; private Button retryPhotos;
     private LocalDate selected=LocalDate.now(DeadlineDay.KST);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
         focusStatus=RoutineUi.label(hero,"일정을 불러오는 중",24);focusStatus.setTextColor(RoutineUi.WHITE);
         currentProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);currentProgress.setMax(1000);hero.addView(currentProgress,new LinearLayout.LayoutParams(-1,RoutineUi.dp(this,12)));currentProgress.setVisibility(View.GONE);
         currentDone=RoutineUi.button(hero,"일정 완료");currentDone.setVisibility(View.GONE);currentDescription=RoutineUi.button(hero,"현재 일정 설명");currentDescription.setVisibility(View.GONE);
+        focusHome=RoutineUi.button(hero,"집중 화면 열기 ›");focusHome.setVisibility(View.GONE);focusHome.setOnClickListener(v->openFocusHome());
         agendaStatus=RoutineUi.label(root,"",14);
         RoutineUi.label(root,"하루 시간표",22);
         agenda=new LinearLayout(this);agenda.setOrientation(LinearLayout.VERTICAL);root.addView(agenda);
@@ -82,11 +83,14 @@ public class MainActivity extends Activity {
         status.setText(prefs.getString("status","수신을 시작해 주세요."));
         serverDetail.setText(prefs.getString("address","").isEmpty()?"서버 미설정":"개인 서버 · Tailscale");
         renderCurrent();
+        focusHome.setVisibility(focusHomeAvailable()?View.VISIBLE:View.GONE);
         date.setText(selected.format(DateTimeFormatter.ofPattern("M월 d일 EEEE",Locale.KOREAN)));
         if(!bannerIdentity.equals(DeadlineCache.identity(this))){banners=new JSONArray();ddayCard.setVisibility(View.GONE);}
         if(banners.length()>1&&SystemClock.elapsedRealtime()>=nextBanner)advanceBanner(1,true);
 
     }
+    private boolean focusHomeAvailable(){long now=SystemClock.elapsedRealtime();return FocusHomeNavigation.available(now,focus.getLong("end_at",0),focus.getLong("deadline",0),focus.getLong("monitor_heartbeat",0),FocusOverlay.usageGranted(this)&&android.provider.Settings.canDrawOverlays(this));}
+    private void openFocusHome(){if(!focusHomeAvailable()){Toast.makeText(this,"현재 활성화된 집중 화면이 없습니다.",Toast.LENGTH_SHORT).show();render();return;}try{startService(new Intent(this,ReminderService.class).setAction(ReminderService.SHOW_FOCUS_HOME));}catch(RuntimeException e){Toast.makeText(this,"집중 화면을 열지 못했습니다. 수신 서비스를 확인하세요.",Toast.LENGTH_SHORT).show();}}
     private void choose(LocalDate d){selected=d;items=new JSONArray();renderAgenda();render();loadAgenda();}
     private void drawer(){
         String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정","통학 교통정보","가계부"};

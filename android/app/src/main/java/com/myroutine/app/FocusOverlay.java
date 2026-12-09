@@ -26,6 +26,7 @@ final class FocusOverlay {
     private long lastEvent,lastQuery,lastQueryElapsed,lastPackages,launchGraceUntil;
     private final Set<String> launchable=new HashSet<>(),essential=new HashSet<>(),homes=new HashSet<>();
     private Set<String> shownAllowed=Collections.emptySet();
+    private final FocusHomeNavigation navigation=new FocusHomeNavigation();
 
     FocusOverlay(Context c){
         context=c;
@@ -87,13 +88,14 @@ final class FocusOverlay {
         // Unknown foreground, query gaps, lock, calls and permission loss remain fail-open.
         return !foreground.isEmpty();
     }
-    void idle(String reason){hide(reason);}
+    void requestHome(){navigation.request(SystemClock.elapsedRealtime());}
+    void idle(String reason){navigation.clear();hide(reason);}
     void tick(long end,long lease,FocusPolicy session){
         long now=SystemClock.elapsedRealtime();
         try{
             if(session==null&&!prefs.getBoolean("enabled",false)){reset("자동 집중 꺼짐");return;}
             if(end==0){
-                hide("자동 집중 대기");
+                navigation.clear();hide("자동 집중 대기");
                 PowerManager p=context.getSystemService(PowerManager.class);KeyguardManager k=context.getSystemService(KeyguardManager.class);
                 if(!usageGranted(context)||!Settings.canDrawOverlays(context)||p==null||!p.isInteractive()||k==null||k.isKeyguardLocked()){reset("대기 · 화면 잠금/권한");return;}
                 // Track only current foreground in memory before the schedule starts; never save or upload usage history.
@@ -112,11 +114,12 @@ final class FocusOverlay {
             if(!updateForeground()){hide("전면 앱 확인 대기");return;}
             FocusPolicy policy=session!=null?session:new FocusPolicy(prefs.getStringSet("allowed",Collections.emptySet()),prefs.getStringSet("blocked",Collections.emptySet()),prefs.getBoolean("block_secure_folder",true),end);
             Set<String> allowed=policy.shortcuts();
-            if(!policy.shouldBlock(foreground,essential.contains(foreground),launchable.contains(foreground),homes.contains(foreground))){hide("허용 앱 또는 필수 기능 / 확인 불가");return;}
+            boolean manualHome=navigation.onForeground(foreground,context.getPackageName(),now);
+            if(!manualHome&&!policy.shouldBlock(foreground,essential.contains(foreground),launchable.contains(foreground),homes.contains(foreground))){hide("허용 앱 또는 필수 기능 / 확인 불가");return;}
             if(panel==null||!foreground.equals(shown)||!allowed.equals(shownAllowed)){
                 hide("집중 화면 갱신");show(foreground,allowed);
             }
-            state(homes.contains(foreground)?"집중 홈 표시 중":"집중 안내 표시 중");
+            state(manualHome||homes.contains(foreground)?"집중 홈 표시 중":"집중 안내 표시 중");
             updateScheduleHeader();
             if(remaining!=null){long seconds=Math.max(0,(end-now+999)/1000);
                 remaining.setText("남은 시간: "+seconds/60+"분 "+seconds%60+"초");}
@@ -151,6 +154,7 @@ final class FocusOverlay {
         scheduleTitle=new TextView(context);scheduleTitle.setTextSize(25);scheduleTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));scheduleTitle.setTextColor(Color.WHITE);scheduleTitle.setGravity(Gravity.CENTER);scheduleTitle.setMaxLines(2);scheduleTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);RoutineUi.append(layout,scheduleTitle,8,4);
         scheduleTheme=new TextView(context);scheduleTheme.setTextColor(Color.LTGRAY);scheduleTheme.setTextSize(14);scheduleTheme.setGravity(Gravity.CENTER);scheduleTheme.setMaxLines(2);layout.addView(scheduleTheme);
         remaining=new TextView(context);remaining.setTextSize(30);remaining.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));remaining.setTextColor(Color.WHITE);RoutineUi.append(layout,remaining,6,8);remaining.setGravity(Gravity.CENTER);
+        button(layout,"‹ MyRoutine 메인 화면",v->open(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)));
         ScrollView scroll=new ScrollView(context);LinearLayout apps=new LinearLayout(context);
         apps.setOrientation(LinearLayout.VERTICAL);scroll.addView(apps);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         descriptionButton=button(apps,"현재 일정 설명 보기 / 전체 복사",v->{long now=SystemClock.elapsedRealtime();if(prefs.getLong("deadline",0)>now&&prefs.getLong("end_at",0)>now)open(new Intent(context,FocusActivity.class).putExtra("show_description",true));});
@@ -173,7 +177,6 @@ final class FocusOverlay {
         }
         button(layout,"전화",v->open(new Intent(Intent.ACTION_DIAL)));
         button(layout,"시스템 설정",v->open(new Intent(Settings.ACTION_SETTINGS)));
-        button(layout,"MyRoutine 집중 설정",v->open(new Intent(context,FocusActivity.class)));
         WindowManager.LayoutParams params=new WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -190,5 +193,5 @@ final class FocusOverlay {
         }
         state(reason);
     }
-    void reset(String reason){hide(reason);foreground="";lastEvent=0;lastQuery=0;lastQueryElapsed=0;}
+    void reset(String reason){navigation.clear();hide(reason);foreground="";lastEvent=0;lastQuery=0;lastQueryElapsed=0;}
 }
