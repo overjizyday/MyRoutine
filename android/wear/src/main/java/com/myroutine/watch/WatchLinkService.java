@@ -10,7 +10,7 @@ public class WatchLinkService extends WearableListenerService {
     static void apply(Context context,DataItem item){
         if(RING.equals(item.getUri().getPath())){
             DataMap ring=DataMapItem.fromDataItem(item).getDataMap();long due=ring.getLong("due",0),actual=ring.getLong("ring_at",0);
-            Context c=context.getApplicationContext();new Handler(Looper.getMainLooper()).post(()->WatchAlarms.afterWake(c,due,actual));return;
+            Context c=context.getApplicationContext();new Handler(Looper.getMainLooper()).post(()->{WatchAlarms.afterWake(c,due,actual);SleepLog.Snapshot log=SleepLog.read(c);if(log.due==due&&actual>0&&System.currentTimeMillis()-actual<120000){boolean seen=false;for(SleepLog.Entry e:log.rows)if("phone".equals(e.kind))seen=true;if(!seen)SleepLog.event(c,due,"phone","휴대폰 음악 재생 시작 · "+WatchAlarms.format(actual));}});return;
         }
         if(!PATH.equals(item.getUri().getPath()))return;
         DataMap map=DataMapItem.fromDataItem(item).getDataMap();

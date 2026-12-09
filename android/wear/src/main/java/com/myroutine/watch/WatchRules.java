@@ -2,7 +2,7 @@ package com.myroutine.watch;
 import java.time.*;
 /** A conservative, experimental movement/heart-rate proxy, not sleep staging. */
 final class WatchRules {
-    static final long WINDOW=30*60*1000L;
+    static final long WINDOW=30*60*1000L, MEASURE_WINDOW=60*60*1000L;
     static long next(long now,int h,int m,ZoneId zone){
         ZonedDateTime t=Instant.ofEpochMilli(now).atZone(zone);
         ZonedDateTime n=t.toLocalDate().atTime(h,m).atZone(zone);
@@ -25,6 +25,25 @@ final class WatchRules {
     }
     static boolean charge(int level,boolean charging){return level>=0&&level<=70&&!charging;}
     static boolean earlyWindow(long now,long due){return now>=due-WINDOW&&now<due;}
+    static boolean measureWindow(long now,long due){return due>0&&now>=due-MEASURE_WINDOW&&now<due;}
+    static String estimate(int motionSamples,int moving,int hrSamples,double hr,double baseline){
+        if(motionSamples<60||hrSamples<2||!Double.isFinite(hr)||!Double.isFinite(baseline)||baseline<35||baseline>150)return "unknown";
+        if(candidate(motionSamples,moving,hrSamples,hr,baseline))return "light";
+        double fraction=(double)moving/motionSamples;
+        if(fraction<0.025&&hr<=baseline+2)return "deep";
+        return "uncertain";
+    }
+    static String reason(int motionSamples,int moving,int hrSamples,double hr,double baseline){
+        if(hrSamples<2||!Double.isFinite(hr))return "심박 표본 부족";
+        if(!Double.isFinite(baseline)||baseline<35||baseline>150)return "기준 심박 부족";
+        if(motionSamples<60)return "움직임 표본 부족";
+        double fraction=(double)moving/motionSamples;
+        if(fraction<0.025)return "움직임 비율 2.5% 미만";
+        if(fraction>0.30)return "움직임 비율 30% 초과";
+        if(hr<baseline+3)return "심박 증가 3 BPM 미만";
+        if(hr>baseline+20)return "심박 증가 20 BPM 초과";
+        return "조기 기상 후보";
+    }
     static boolean candidate(int motionSamples,int moving,int hrSamples,double hr,double baseline){
         if(motionSamples<60||hrSamples<2||!Double.isFinite(hr)||!Double.isFinite(baseline)||baseline<35||baseline>150)return false;
         double fraction=(double)moving/motionSamples;

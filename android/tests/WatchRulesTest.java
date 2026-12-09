@@ -27,6 +27,14 @@ public class WatchRulesTest{
         check(WatchRules.newWakeEvent(now,now,now,0));
         check(!WatchRules.newWakeEvent(now,now-86400000L,now-86400000L,0));
         check(!WatchRules.newWakeEvent(now,now+86400000L,now,0));
-        System.out.println("Watch alarm and experimental signal rules: OK");
+        check(WatchRules.measureWindow(now-3600000,now)&&!WatchRules.measureWindow(now-3600001,now));
+        check(WatchRules.measureWindow(now-2700000,now)&&!WatchRules.earlyWindow(now-2700000,now));
+        check(!WatchRules.measureWindow(now,now));
+        check("light".equals(WatchRules.estimate(300,20,4,63,58)));
+        check("deep".equals(WatchRules.estimate(300,0,4,58,58)));
+        check("unknown".equals(WatchRules.estimate(300,20,0,63,58)));
+        check("uncertain".equals(WatchRules.estimate(300,150,4,63,58)));
+        check(WatchRules.reason(300,20,0,63,58).contains("심박"));
+        System.out.println("Watch measurement window, alarm and experimental signal rules: OK");
     }
 }
