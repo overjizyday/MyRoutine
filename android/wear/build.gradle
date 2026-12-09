@@ -1,0 +1,24 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.myroutine.watch'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.myroutine.app'
+        minSdk 30
+        targetSdk 35
+        versionCode 46
+        versionName '0.13.7'
+    }
+    if (System.getenv("MYROUTINE_KEYSTORE")) {
+        signingConfigs {
+            debug {
+                storeFile file(System.getenv("MYROUTINE_KEYSTORE"))
+                storePassword System.getenv("MYROUTINE_STORE_PASSWORD")
+                keyAlias System.getenv("MYROUTINE_KEY_ALIAS")
+                keyPassword System.getenv("MYROUTINE_KEY_PASSWORD")
+            }
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'com.google.android.gms:play-services-wearable:19.0.0' }

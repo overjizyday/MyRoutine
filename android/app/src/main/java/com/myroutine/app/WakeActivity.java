@@ -48,6 +48,7 @@ public class WakeActivity extends Activity {
         linked=new Switch(this);linked.setText("수면 일정 종료 시 자동 알람");linked.setChecked(ScheduleWake.enabled(this));RoutineUi.append(root,linked,4,6);
         linked.setOnCheckedChangeListener((v,on)->{ScheduleWake.setEnabled(this,on);if(on){SharedPreferences cfg=getSharedPreferences("config",MODE_PRIVATE);if(!cfg.getString("address","").isEmpty()&&!cfg.getString("token","").isEmpty()){cfg.edit().putBoolean("reception_requested",true).apply();ReceptionRestore.startIfRequested(this);}}render();});
         button(root,"수면 일정 지금 동기화").setOnClickListener(v->{if(ScheduleWake.enabled(this))ScheduleWake.refresh(this);});
+        button(root,"갤럭시 워치 연동").setOnClickListener(v->watchAlarm());
         label(root,"수면, 취침, 취침 시간, 잠자기, sleep 등 정확히 일치하는 제목 또는 마지막 테마만 인식합니다. 취침 준비는 제외합니다. 자정을 넘겨 이어지는 수면은 마지막 종료 시각에 울립니다.",14);
         clock=button(root,"");showClock();
         clock.setOnClickListener(v->new TimePickerDialog(this,(d,h,m)->{hour=h;minute=m;showClock();},hour,minute,true).show());
@@ -102,6 +103,7 @@ public class WakeActivity extends Activity {
     }
     private TextView label(LinearLayout root,String text,int size){return RoutineUi.label(root,text,size);}
     private Button button(LinearLayout root,String text){return RoutineUi.button(root,text);}
+    private void watchAlarm(){new AlertDialog.Builder(this).setTitle("MyRoutine Watch").setMessage("워치용 APK를 별도로 설치하고 워치에서 충전 알림과 스마트 기상을 켜세요. 현재 예약된 다음 기상 시각을 워치에 1회 전송할 수 있습니다. 휴대폰 알람은 백업으로 유지됩니다.").setNegativeButton("닫기",null).setPositiveButton("다음 기상 시간 전송",(d,w)->{long due=ScheduleWake.enabled(this)?prefs.getLong("linked_next",0):prefs.getLong("next",0);if(due<=System.currentTimeMillis()||!ScheduleWake.enabled(this)&&!prefs.getBoolean("enabled",false)){message("먼저 기상 알람을 예약하세요.");return;}WatchLink.send(this,due);}).show();}
     private void showClock(){clock.setText(String.format(java.util.Locale.ROOT,"알람 시간: %02d:%02d",hour,minute));}
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void requestNotifications(){

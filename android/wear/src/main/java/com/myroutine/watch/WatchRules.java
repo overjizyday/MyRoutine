@@ -1,0 +1,19 @@
+package com.myroutine.watch;
+import java.time.*;
+/** A conservative, experimental movement/heart-rate proxy, not sleep staging. */
+final class WatchRules {
+    static final long WINDOW=30*60*1000L;
+    static long next(long now,int h,int m,ZoneId zone){
+        ZonedDateTime t=Instant.ofEpochMilli(now).atZone(zone);
+        ZonedDateTime n=t.toLocalDate().atTime(h,m).atZone(zone);
+        if(n.toInstant().toEpochMilli()<=now)n=t.toLocalDate().plusDays(1).atTime(h,m).atZone(zone);
+        return n.toInstant().toEpochMilli();
+    }
+    static boolean charge(int level,boolean charging){return level>=0&&level<=70&&!charging;}
+    static boolean earlyWindow(long now,long due){return now>=due-WINDOW&&now<due;}
+    static boolean candidate(int motionSamples,int moving,int hrSamples,double hr,double baseline){
+        if(motionSamples<60||hrSamples<2||!Double.isFinite(hr)||!Double.isFinite(baseline)||baseline<35||baseline>150)return false;
+        double fraction=(double)moving/motionSamples;
+        return fraction>=0.025&&fraction<=0.30&&hr>=baseline+3&&hr<=baseline+20;
+    }
+}

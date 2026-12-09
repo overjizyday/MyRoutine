@@ -1,0 +1,71 @@
+package com.myroutine.watch;
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.os.*;
+import java.time.ZoneId;
+import java.text.DateFormat;
+import java.util.Date;
+
+final class WatchAlarms {
+    static final String BATTERY="watch.BATTERY", START="watch.START", WAKE="watch.WAKE", DISMISS="watch.DISMISS";
+    static final String CHARGE_CHANNEL="watch-charge", WAKE_CHANNEL="watch-wake", MONITOR_CHANNEL="watch-monitor";
+    static SharedPreferences prefs(Context c){return c.getSharedPreferences("watch",Context.MODE_PRIVATE);}
+    static boolean exact(Context c){return Build.VERSION.SDK_INT<31||c.getSystemService(AlarmManager.class).canScheduleExactAlarms();}
+    static boolean notifications(Context c){return c.getSystemService(NotificationManager.class).areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED);}
+    static boolean sensors(Context c){return c.checkSelfPermission(Manifest.permission.BODY_SENSORS)==PackageManager.PERMISSION_GRANTED&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(Manifest.permission.BODY_SENSORS_BACKGROUND)==PackageManager.PERMISSION_GRANTED);}
+    static void channels(Context c){
+        NotificationManager nm=c.getSystemService(NotificationManager.class);
+        NotificationChannel ch=new NotificationChannel(CHARGE_CHANNEL,"워치 충전 알림",NotificationManager.IMPORTANCE_HIGH);ch.enableVibration(true);ch.setVibrationPattern(new long[]{0,300,200,300,200,500});ch.setSound(null,null);nm.createNotificationChannel(ch);
+        NotificationChannel w=new NotificationChannel(WAKE_CHANNEL,"스마트 기상 알람",NotificationManager.IMPORTANCE_HIGH);w.enableVibration(true);w.setVibrationPattern(new long[]{0,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700,300,700});w.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());nm.createNotificationChannel(w);
+        nm.createNotificationChannel(new NotificationChannel(MONITOR_CHANNEL,"스마트 기상 센서 확인",NotificationManager.IMPORTANCE_LOW));
+    }
+    static PendingIntent open(Context c){return PendingIntent.getActivity(c,40,new Intent(c,WatchActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
+    private static PendingIntent alarm(Context c,String action,long due,int flags){return PendingIntent.getBroadcast(c,action.equals(BATTERY)?41:action.equals(START)?42:43,new Intent(c,WatchReceiver.class).setAction(action).putExtra("due",due),flags|PendingIntent.FLAG_IMMUTABLE);}
+    private static void cancel(Context c,String action){PendingIntent pi=alarm(c,action,0,PendingIntent.FLAG_NO_CREATE);if(pi!=null){c.getSystemService(AlarmManager.class).cancel(pi);pi.cancel();}}
+    static void cancelWake(Context c){cancel(c,START);cancel(c,WAKE);c.stopService(new Intent(c,SmartWakeService.class));prefs(c).edit().putLong("next_wake",0).apply();}
+    static String format(long t){return t>0?DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(t)):"예약 없음";}
+    @SuppressLint("ScheduleExactAlarm") static void batterySchedule(Context c){
+        cancel(c,BATTERY);SharedPreferences p=prefs(c);if(!p.getBoolean("battery",false)){p.edit().putLong("next_battery",0).apply();return;}
+        long due=WatchRules.next(System.currentTimeMillis(),7,5,ZoneId.systemDefault());
+        AlarmManager am=c.getSystemService(AlarmManager.class);
+        try{if(exact(c))am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));p.edit().putLong("next_battery",due).apply();}catch(RuntimeException e){p.edit().putLong("next_battery",0).apply();}
+    }
+    @SuppressLint("ScheduleExactAlarm") static void wakeSchedule(Context c){
+        SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
+        if(!p.getBoolean("smart",false)||!exact(c)||!notifications(c)){cancelWake(c);p.edit().putString("status","스마트 기상 꺼짐 또는 알람/알림 권한 필요").apply();return;}
+        long due=p.getLong("phone_due",0);if(due<=now){p.edit().remove("phone_due").apply();due=WatchRules.next(now,p.getInt("hour",7),p.getInt("minute",0),ZoneId.systemDefault());}
+        if(due==p.getLong("last_fired",0))due=WatchRules.next(Math.max(now,due),p.getInt("hour",7),p.getInt("minute",0),ZoneId.systemDefault());
+        if(due==p.getLong("next_wake",0))return;
+        cancelWake(c);
+        AlarmManager am=c.getSystemService(AlarmManager.class);
+        try{
+            p.edit().putLong("next_wake",due).putString("status","기상 예약 · "+format(due)).commit();
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(due,open(c)),alarm(c,WAKE,due,PendingIntent.FLAG_UPDATE_CURRENT));
+            if(sensors(c))am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,Math.max(now+500,due-WatchRules.WINDOW),alarm(c,START,due,PendingIntent.FLAG_UPDATE_CURRENT));
+        }catch(RuntimeException e){p.edit().putString("status","센서/알람 예약 확인 필요").apply();}
+    }
+    static void restore(Context c){prefs(c).edit().putLong("next_wake",0).apply();batterySchedule(c);wakeSchedule(c);}
+    @SuppressLint("MissingPermission") static void batteryAlert(Context c,long due){
+        SharedPreferences p=prefs(c);if(!p.getBoolean("battery",false)||due!=p.getLong("next_battery",0))return;
+        Intent b=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int level=-1;boolean charging=false;
+        if(b!=null){int raw=b.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=b.getIntExtra(BatteryManager.EXTRA_SCALE,0),s=b.getIntExtra(BatteryManager.EXTRA_STATUS,-1);if(raw>=0&&scale>0)level=raw*100/scale;charging=s==BatteryManager.BATTERY_STATUS_CHARGING||s==BatteryManager.BATTERY_STATUS_FULL||b.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;}
+        if(WatchRules.charge(level,charging)&&notifications(c)){channels(c);c.getSystemService(NotificationManager.class).notify(51,new Notification.Builder(c,CHARGE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle("워치를 충전하세요").setContentText("배터리 "+level+"% · 오전 7:05 확인").setContentIntent(open(c)).setAutoCancel(true).build());}
+        p.edit().putString("battery_status",level>=0?"최근 확인 "+level+"%"+(charging?" · 충전 중":""):"잔량 확인 실패").apply();batterySchedule(c);
+    }
+    @SuppressLint("MissingPermission") static void ring(Context c,long due,boolean early){
+        SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
+        if(!p.getBoolean("smart",false)||due!=p.getLong("next_wake",0)||due==p.getLong("last_fired",0)||!notifications(c))return;
+        if(early&&!WatchRules.earlyWindow(now,due)||!early&&now<due-1000)return;
+        channels(c);PendingIntent dismiss=PendingIntent.getBroadcast(c,44,new Intent(c,WatchReceiver.class).setAction(DISMISS),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        c.getSystemService(NotificationManager.class).notify(52,new Notification.Builder(c,WAKE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle(early?"스마트 기상":"기상 시간").setContentText(early?"움직임·심박 변화 감지 · 수면 단계 추정":"목표 시각 도달").setCategory(Notification.CATEGORY_ALARM).setContentIntent(open(c)).addAction(new Notification.Action.Builder(null,"끄기",dismiss).build()).setAutoCancel(true).build());
+        p.edit().putLong("last_fired",due).putLong("next_wake",0).putString("last_result",(early?"조기 기상 추정":"목표 시각 기상")+" · "+format(now)).commit();
+        if(p.getLong("phone_due",0)==due)p.edit().remove("phone_due").apply();
+        cancel(c,START);cancel(c,WAKE);c.stopService(new Intent(c,SmartWakeService.class));wakeSchedule(c);
+    }
+}

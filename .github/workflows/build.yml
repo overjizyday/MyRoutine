@@ -81,6 +81,11 @@ jobs:
           mkdir -p /tmp/focus-home-tests
           javac -d /tmp/focus-home-tests android/app/src/main/java/com/myroutine/app/FocusHomeNavigation.java android/tests/FocusHomeNavigationTest.java
           java -cp /tmp/focus-home-tests com.myroutine.app.FocusHomeNavigationTest
+      - name: Test watch alarm and sensor rules
+        run: |
+          mkdir -p /tmp/watch-tests
+          javac -d /tmp/watch-tests android/wear/src/main/java/com/myroutine/watch/WatchRules.java android/tests/WatchRulesTest.java
+          java -cp /tmp/watch-tests com.myroutine.watch.WatchRulesTest
       - name: Build and lint APK
         working-directory: android
         env:
@@ -91,7 +96,7 @@ jobs:
         shell: bash
         run: |
           if [ -z "$MYROUTINE_KEYSTORE_B64" ] || [ -z "$MYROUTINE_STORE_PASSWORD" ] || [ -z "$MYROUTINE_KEY_ALIAS" ] || [ -z "$MYROUTINE_KEY_PASSWORD" ]; then
-            gradle --no-daemon :app:compileDebugJavaWithJavac :app:lintDebug
+            gradle --no-daemon :app:compileDebugJavaWithJavac :app:lintDebug :wear:compileDebugJavaWithJavac :wear:lintDebug
             echo "::error::Persistent signing secrets are required. Run bash scripts/setup-signing.sh once. Temporary debug keys are not distributed."
             exit 1
           fi
@@ -99,8 +104,9 @@ jobs:
           trap 'rm -f "$MYROUTINE_KEYSTORE"' EXIT
           umask 077
           printf '%s' "$MYROUTINE_KEYSTORE_B64" | base64 --decode > "$MYROUTINE_KEYSTORE"
-          gradle --no-daemon :app:assembleDebug :app:lintDebug
+          gradle --no-daemon :app:assembleDebug :app:lintDebug :wear:assembleDebug :wear:lintDebug
           "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+          "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/apksigner" verify --print-certs wear/build/outputs/apk/debug/wear-debug.apk
       - name: Name APK by app version
         id: apk
         shell: bash
@@ -109,9 +115,15 @@ jobs:
           test -n "$VERSION"
           mkdir -p dist
           cp android/app/build/outputs/apk/debug/app-debug.apk "dist/MyRoutine-v$VERSION-debug.apk"
+          cp android/wear/build/outputs/apk/debug/wear-debug.apk "dist/MyRoutine-Watch-v$VERSION-debug.apk"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: MyRoutine-v${{ steps.apk.outputs.version }}-debug
           path: dist/MyRoutine-v${{ steps.apk.outputs.version }}-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyRoutine-Watch-v${{ steps.apk.outputs.version }}-debug
+          path: dist/MyRoutine-Watch-v${{ steps.apk.outputs.version }}-debug.apk
           if-no-files-found: error
