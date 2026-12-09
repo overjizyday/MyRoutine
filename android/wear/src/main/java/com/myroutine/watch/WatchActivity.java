@@ -10,7 +10,7 @@ import android.view.*;
 import android.widget.*;
 
 public class WatchActivity extends Activity {
-    private SharedPreferences p;private TextView state;private Button time;
+    private SharedPreferences p;private TextView state;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){render();handler.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle b){
@@ -24,7 +24,8 @@ public class WatchActivity extends Activity {
         label(root,"70% 이하 · 충전 중 제외",12);
         Switch smart=new Switch(this);smart.setText("스마트 기상 (실험)");smart.setChecked(p.getBoolean("smart",false));root.addView(smart);
         smart.setOnCheckedChangeListener((v,on)->{p.edit().putBoolean("smart",on).apply();if(on)notificationPermission();WatchAlarms.wakeSchedule(this);render();});
-        time=button(root,"기상 시간",()->new TimePickerDialog(this,(d,h,m)->{p.edit().putInt("hour",h).putInt("minute",m).remove("phone_due").apply();WatchAlarms.cancelWake(this);WatchAlarms.wakeSchedule(this);render();},p.getInt("hour",7),p.getInt("minute",0),true).show());
+        button(root,"수면 일정 동기화",()->{WatchLinkService.refresh(this);toast("휴대폰의 최신 수면 일정 확인");});
+        label(root,"휴대폰 수면 일정 종료 시각 기준 · 고정 기상 시간 없음",12);
         label(root,"목표 30분 전 움직임·심박으로 기상 후보 추정. 판단 불가 시 목표 시각 알람. 휴대폰 알람도 유지하세요.",12);
         button(root,"권한 설정",()->new AlertDialog.Builder(this).setTitle("권한").setItems(new String[]{"정확한 알람","알림","심박 센서","백그라운드 심박"},(d,w)->{
             if(w==0){if(Build.VERSION.SDK_INT>=31&&!WatchAlarms.exact(this))try{startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));}catch(RuntimeException e){toast("알람 권한 설정 확인");}}
@@ -40,10 +41,9 @@ public class WatchActivity extends Activity {
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void notificationPermission(){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},80);}
     private void render(){
-        state.setText("다음 충전 확인: "+WatchAlarms.format(p.getLong("next_battery",0))+"\n"+p.getString("battery_status","잔량 확인 대기")+"\n다음 기상: "+WatchAlarms.format(p.getLong("next_wake",0))+"\n"+p.getString("last_result","")+(p.getLong("phone_due",0)>System.currentTimeMillis()?"\n폰에서 받은 기상: "+WatchAlarms.format(p.getLong("phone_due",0)):"")+"\n알람 "+(WatchAlarms.exact(this)?"허용":"미허용")+" · 알림 "+(WatchAlarms.notifications(this)?"허용":"미허용")+"\n심박 "+(WatchAlarms.sensors(this)?"백그라운드 허용":"권한 필요 · 정시 알람만"));
-        time.setText(String.format(java.util.Locale.ROOT,"매일 %02d:%02d",p.getInt("hour",7),p.getInt("minute",0)));
+        state.setText("다음 충전 확인: "+WatchAlarms.format(p.getLong("next_battery",0))+"\n"+p.getString("battery_status","잔량 확인 대기")+"\n다음 기상: "+WatchAlarms.format(p.getLong("next_wake",0))+"\n"+p.getString("last_result","")+"\n"+p.getString("status","수면 일정 동기화 대기")+"\n동기화: "+WatchAlarms.format(p.getLong("sleep_synced_at",0))+"\n알람 "+(WatchAlarms.exact(this)?"허용":"미허용")+" · 알림 "+(WatchAlarms.notifications(this)?"허용":"미허용")+"\n심박 "+(WatchAlarms.sensors(this)?"백그라운드 허용":"권한 필요 · 정시 알람만"));
     }
-    @Override protected void onResume(){super.onResume();WatchAlarms.batterySchedule(this);WatchAlarms.wakeSchedule(this);handler.removeCallbacks(refresh);handler.post(refresh);}
+    @Override protected void onResume(){super.onResume();WatchLinkService.refresh(this);WatchAlarms.batterySchedule(this);WatchAlarms.wakeSchedule(this);handler.removeCallbacks(refresh);handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
     @Override public void onRequestPermissionsResult(int r,String[] a,int[] g){super.onRequestPermissionsResult(r,a,g);WatchAlarms.cancelWake(this);WatchAlarms.wakeSchedule(this);render();}
 }

@@ -9,6 +9,11 @@ final class WatchRules {
         if(n.toInstant().toEpochMilli()<=now)n=t.toLocalDate().plusDays(1).atTime(h,m).atZone(zone);
         return n.toInstant().toEpochMilli();
     }
+    static long nextSleepEnd(long now,long fired,long pending,long[] ends){
+        long next=0;
+        for(long due:ends){if(due<=fired)continue;if(due==pending&&due<=now&&now-due<=120000)return due;if(due>now&&(next==0||due<next))next=due;}
+        return next;
+    }
     static boolean charge(int level,boolean charging){return level>=0&&level<=70&&!charging;}
     static boolean earlyWindow(long now,long due){return now>=due-WINDOW&&now<due;}
     static boolean candidate(int motionSamples,int moving,int hrSamples,double hr,double baseline){

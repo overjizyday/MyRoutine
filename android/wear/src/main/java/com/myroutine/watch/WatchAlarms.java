@@ -35,11 +35,12 @@ final class WatchAlarms {
         AlarmManager am=c.getSystemService(AlarmManager.class);
         try{if(exact(c))am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));p.edit().putLong("next_battery",due).apply();}catch(RuntimeException e){p.edit().putLong("next_battery",0).apply();}
     }
+    static long[] sleepEnds(SharedPreferences p){String raw=p.getString("sleep_ends","");if(raw.isEmpty())return new long[0];try{return java.util.Arrays.stream(raw.split(",")).mapToLong(Long::parseLong).toArray();}catch(NumberFormatException e){return new long[0];}}
     @SuppressLint("ScheduleExactAlarm") static void wakeSchedule(Context c){
         SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
         if(!p.getBoolean("smart",false)||!exact(c)||!notifications(c)){cancelWake(c);p.edit().putString("status","스마트 기상 꺼짐 또는 알람/알림 권한 필요").apply();return;}
-        long due=p.getLong("phone_due",0);if(due<=now){p.edit().remove("phone_due").apply();due=WatchRules.next(now,p.getInt("hour",7),p.getInt("minute",0),ZoneId.systemDefault());}
-        if(due==p.getLong("last_fired",0))due=WatchRules.next(Math.max(now,due),p.getInt("hour",7),p.getInt("minute",0),ZoneId.systemDefault());
+        long due=WatchRules.nextSleepEnd(now,p.getLong("last_fired",0),p.getLong("next_wake",0),sleepEnds(p));
+        if(due==0){cancelWake(c);p.edit().putString("status",p.getLong("sleep_synced_at",0)==0?"휴대폰 수면 일정 동기화 대기":"예약된 다음 수면 일정 없음").apply();return;}
         if(due==p.getLong("next_wake",0))return;
         cancelWake(c);
         AlarmManager am=c.getSystemService(AlarmManager.class);
@@ -47,7 +48,7 @@ final class WatchAlarms {
             p.edit().putLong("next_wake",due).putString("status","기상 예약 · "+format(due)).commit();
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(due,open(c)),alarm(c,WAKE,due,PendingIntent.FLAG_UPDATE_CURRENT));
             if(sensors(c))am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,Math.max(now+500,due-WatchRules.WINDOW),alarm(c,START,due,PendingIntent.FLAG_UPDATE_CURRENT));
-        }catch(RuntimeException e){p.edit().putString("status","센서/알람 예약 확인 필요").apply();}
+        }catch(RuntimeException e){cancelWake(c);p.edit().putString("status","센서/알람 예약 확인 필요").apply();}
     }
     static void restore(Context c){prefs(c).edit().putLong("next_wake",0).apply();batterySchedule(c);wakeSchedule(c);}
     @SuppressLint("MissingPermission") static void batteryAlert(Context c,long due){
@@ -62,10 +63,10 @@ final class WatchAlarms {
         SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
         if(!p.getBoolean("smart",false)||due!=p.getLong("next_wake",0)||due==p.getLong("last_fired",0)||!notifications(c))return;
         if(early&&!WatchRules.earlyWindow(now,due)||!early&&now<due-1000)return;
+        if(!early&&now-due>120000){p.edit().putLong("last_fired",due).putLong("next_wake",0).apply();wakeSchedule(c);return;}
         channels(c);PendingIntent dismiss=PendingIntent.getBroadcast(c,44,new Intent(c,WatchReceiver.class).setAction(DISMISS),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         c.getSystemService(NotificationManager.class).notify(52,new Notification.Builder(c,WAKE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle(early?"스마트 기상":"기상 시간").setContentText(early?"움직임·심박 변화 감지 · 수면 단계 추정":"목표 시각 도달").setCategory(Notification.CATEGORY_ALARM).setContentIntent(open(c)).addAction(new Notification.Action.Builder(null,"끄기",dismiss).build()).setAutoCancel(true).build());
         p.edit().putLong("last_fired",due).putLong("next_wake",0).putString("last_result",(early?"조기 기상 추정":"목표 시각 기상")+" · "+format(now)).commit();
-        if(p.getLong("phone_due",0)==due)p.edit().remove("phone_due").apply();
         cancel(c,START);cancel(c,WAKE);c.stopService(new Intent(c,SmartWakeService.class));wakeSchedule(c);
     }
 }

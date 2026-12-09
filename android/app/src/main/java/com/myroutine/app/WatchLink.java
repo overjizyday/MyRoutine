@@ -1,16 +1,15 @@
 package com.myroutine.app;
-import android.app.Activity;
-import android.widget.Toast;
+import android.content.Context;
+import com.google.android.gms.wearable.PutDataMapRequest;
 import com.google.android.gms.wearable.Wearable;
-import java.nio.ByteBuffer;
 final class WatchLink {
-    static void send(Activity a,long due){
-        Wearable.getNodeClient(a).getConnectedNodes().addOnSuccessListener(a,nodes->{
-            if(nodes.isEmpty()){Toast.makeText(a,"연결된 워치 없음",Toast.LENGTH_LONG).show();return;}
-            byte[] payload=ByteBuffer.allocate(8).putLong(due).array();
-            for(com.google.android.gms.wearable.Node node:nodes)Wearable.getMessageClient(a).sendMessage(node.getId(),"/myroutine/wake-once",payload)
-                .addOnSuccessListener(a,id->Toast.makeText(a,"워치로 전송 · 워치에서 예약 상태 확인",Toast.LENGTH_LONG).show())
-                .addOnFailureListener(a,e->Toast.makeText(a,"워치 전송 실패",Toast.LENGTH_LONG).show());
-        }).addOnFailureListener(a,e->Toast.makeText(a,"워치 연결 확인 실패",Toast.LENGTH_LONG).show());
+    static final String PATH="/myroutine/sleep-ends-v2";
+    static void publish(Context c,long[] ends){
+        PutDataMapRequest request=PutDataMapRequest.create(PATH);
+        request.getDataMap().putLongArray("ends",ends);
+        request.getDataMap().putLong("synced_at",System.currentTimeMillis());
+        Wearable.getDataClient(c.getApplicationContext()).putDataItem(request.asPutDataRequest().setUrgent())
+            .addOnSuccessListener(item->WakeAlarm.prefs(c).edit().putString("watch_sync_status","수면 일정 전송 대기열 저장 완료").apply())
+            .addOnFailureListener(e->WakeAlarm.prefs(c).edit().putString("watch_sync_status","워치 동기화 실패 · 다음 확인 때 재시도").apply());
     }
 }

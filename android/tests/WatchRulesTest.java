@@ -10,6 +10,13 @@ public class WatchRulesTest{
         check(WatchRules.earlyWindow(now-1800000,now)&&!WatchRules.earlyWindow(now,now));
         check(WatchRules.candidate(300,20,4,63,58));
         check(!WatchRules.candidate(300,0,4,63,58)&&!WatchRules.candidate(300,100,4,63,58)&&!WatchRules.candidate(300,20,0,63,58)&&!WatchRules.candidate(300,20,4,63,Double.NaN));
+        long end1=now-600000,end2=now+3600000,end3=now+86400000+7200000;
+        check(WatchRules.nextSleepEnd(now,0,0,new long[]{end3,end1,end2})==end2);
+        check(WatchRules.nextSleepEnd(now,end2,0,new long[]{end2,end3})==end3);
+        check(WatchRules.nextSleepEnd(now,0,0,new long[0])==0);
+        check(WatchRules.nextSleepEnd(now+30000,0,now,new long[]{now,end2})==now);
+        check(WatchRules.nextSleepEnd(now+180000,0,now,new long[]{now,end2})==end2);
+        check(WatchRules.nextSleepEnd(now,0,end2,new long[]{end3})==end3);
         System.out.println("Watch alarm and experimental signal rules: OK");
     }
 }

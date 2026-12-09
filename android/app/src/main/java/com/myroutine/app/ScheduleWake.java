@@ -31,12 +31,14 @@ final class ScheduleWake {
         p.edit().putBoolean("schedule_linked",on).putLong("linked_revision",p.getLong("linked_revision",0)+1)
             .putLong("linked_cached",0).putLong("linked_sync",0).remove("linked_identity")
             .putString("linked_status",on?"일정 확인 대기":"일정 연동 꺼짐").apply();
+        WatchLink.publish(c,new long[0]);
         if(on)refresh(c);
     }
     static void clearIdentity(Context c){
         SharedPreferences p=WakeAlarm.prefs(c);
         cancel(c);p.edit().putLong("linked_revision",p.getLong("linked_revision",0)+1).putLong("linked_cached",0).putLong("linked_sync",0)
             .remove("linked_identity").putString("linked_status","서버 연결 변경 · 다시 확인 필요").apply();
+        WatchLink.publish(c,new long[0]);
     }
     private static boolean sameIdentity(Context c){
         SharedPreferences cfg=c.getSharedPreferences("config",Context.MODE_PRIVATE);
@@ -84,18 +86,20 @@ final class ScheduleWake {
                 JSONArray items=out.optJSONArray("items");
                 if(items==null||server<=0||Math.abs(now-server)>120000){p.edit().putString("linked_status","서버 시간/응답 확인 필요 · 기존 예약 유지").apply();return;}
                 long previous=p.getLong("linked_next",0),next=0;
-                boolean pending=false;
+                boolean pending=false;java.util.TreeSet<Long> watchEnds=new java.util.TreeSet<>();
                 for(int i=0;i<items.length();i++){
                     JSONObject x=items.optJSONObject(i);if(x==null)continue;
                     long end=x.optLong("end",0),start=x.optLong("start",0);
                     if(start<0||end<=start||end>server/1000+8*86400)continue;
                     long due=end*1000;
+                    if(due>=now-GRACE)watchEnds.add(due);
                     if(due==previous&&now>=due&&now-due<=GRACE&&sameIdentity(c))pending=true;
                     if(due>now&&(next==0||due<next))next=due;
                 }
                 // A poll at the exact ringing boundary must not cancel the queued broadcast.
                 long chosen=pending?previous:next;
                 if(!p.edit().putLong("linked_cached",chosen).putLong("linked_sync",now).putString("linked_identity",id).commit())return;
+                WatchLink.publish(c,watchEnds.stream().mapToLong(Long::longValue).toArray());
                 if(pending)return;
                 if(next==0){cancel(c);p.edit().putString("linked_status","향후 7일에 수면 일정 없음").apply();}
                 else schedule(c,next,false);
