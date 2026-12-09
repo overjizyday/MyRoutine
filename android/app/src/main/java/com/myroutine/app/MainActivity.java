@@ -20,6 +20,7 @@ public class MainActivity extends Activity {
     private LinearLayout agenda; private Button retryPhotos;
     private LocalDate selected=LocalDate.now(DeadlineDay.KST);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private String agendaIdentity="";
     private int requestId=0; private long lastLoad=0; private boolean loading=false;
     private JSONArray items=new JSONArray();
     private static final int BLOCK_CAMERA=74;
@@ -65,7 +66,7 @@ public class MainActivity extends Activity {
         retryPhotos=RoutineUi.button(root,"기기에 남은 사진 재전송");retryPhotos.setOnClickListener(v->retryEvidence());refreshEvidenceButton();
 
         status=new TextView(this);serverDetail=new TextView(this);
-        if(prefs.getString("token","").isEmpty())RoutineUi.button(root,"서버 연결 시작").setOnClickListener(v->connection());
+        if(prefs.getString("token","").isEmpty())RoutineUi.button(root,"설정 · 서버 연결").setOnClickListener(v->go(AppSettingsActivity.class));
         render();
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);requestedCompletion=intent.getStringExtra("complete_key");if(requestedCompletion!=null)choose(LocalDate.now(DeadlineDay.KST));else try{String d=intent.getStringExtra("calendar_day");if(d!=null)choose(LocalDate.parse(d));}catch(Exception ignored){}}
@@ -93,20 +94,13 @@ public class MainActivity extends Activity {
     private void openFocusHome(){if(!focusHomeAvailable()){Toast.makeText(this,"현재 활성화된 집중 화면이 없습니다.",Toast.LENGTH_SHORT).show();render();return;}try{startService(new Intent(this,ReminderService.class).setAction(ReminderService.SHOW_FOCUS_HOME));}catch(RuntimeException e){Toast.makeText(this,"집중 화면을 열지 못했습니다. 수신 서비스를 확인하세요.",Toast.LENGTH_SHORT).show();}}
     private void choose(LocalDate d){selected=d;items=new JSONArray();renderAgenda();render();loadAgenda();}
     private void drawer(){
-        String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","서버 연결 및 인증","수신 중지","인증 해제","시스템 앱 설정","통학 교통정보","가계부"};
+        String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","통학 교통정보","가계부","설정"};
+        Class<?>[] pages={null,TimetableActivity.class,PlanActivity.class,BlockActivity.class,ThemeActivity.class,FocusActivity.class,WakeActivity.class,ScheduleActivity.class,CommuteActivity.class,LedgerActivity.class,AppSettingsActivity.class};
         Dialog drawer=new Dialog(this);ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);int pad=RoutineUi.dp(this,16);panel.setPadding(pad,pad,pad,pad);panel.setBackgroundColor(RoutineUi.BG);
         RoutineUi.label(panel,"MyRoutine",27);try{RoutineUi.label(panel,"v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName,14);}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);RoutineUi.label(panel,SettingsSync.status(),13);
         RoutineUi.button(panel,"닫기").setOnClickListener(v->drawer.dismiss());
         drawer.setContentView(scroll);
-        for(int i=0;i<labels.length;i++){final int w=i>=2?i+1:i;RoutineUi.button(panel,labels[i]).setOnClickListener(v->{drawer.dismiss();
-            switch(w){case 0:choose(LocalDate.now(DeadlineDay.KST));break;case 1:go(TimetableActivity.class);break;
-            case 3:go(PlanActivity.class);break;case 4:go(BlockActivity.class);break;case 5:go(ThemeActivity.class);break;case 6:go(FocusActivity.class);break;case 7:go(WakeActivity.class);break;case 8:go(ScheduleActivity.class);break;case 9:connection();break;
-            case 10:prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().putString("status","수신 중지됨").apply();break;
-            case 11:new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{prefs.edit().putBoolean("reception_requested",false).apply();stopService(new Intent(this,ReminderService.class));prefs.edit().remove("address").remove("token").putString("status","인증 해제").apply();ScheduleWake.clearIdentity(this);requestId++;loading=false;items=new JSONArray();renderAgenda();render();agendaStatus.setText("메뉴에서 서버를 연결하세요.");}).show();break;
-            case 12:startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));break;
-            case 13:go(CommuteActivity.class);break;
-            case 14:go(LedgerActivity.class);break;
-            }});}
+        for(int i=0;i<labels.length;i++){final int w=i;RoutineUi.button(panel,labels[i]).setOnClickListener(v->{drawer.dismiss();if(w==0)choose(LocalDate.now(DeadlineDay.KST));else go(pages[w]);});}
         Window window=drawer.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.START|Gravity.TOP);}
         drawer.show();if(window!=null)window.setLayout(Math.min(RoutineUi.dp(this,330),(int)(getResources().getDisplayMetrics().widthPixels*.87)),WindowManager.LayoutParams.MATCH_PARENT);
     }
@@ -275,27 +269,9 @@ public class MainActivity extends Activity {
         int id=++requestId;String day=selected.toString();loading=true;agendaStatus.setText("일정 동기화 중…");
         worker.execute(()->{JSONArray data=null;String error="";try{data=Api.request(this,base,key,"/api/agenda",new JSONObject().put("day",day)).getJSONArray("items");}catch(Exception e){error=e.getMessage();}
             JSONArray dd=null;String identity=DeadlineCache.identity(this);if(data!=null){try{long requested=SystemClock.elapsedRealtime();dd=Api.request(this,base,key,"/api/dday",null).getJSONArray("items");DeadlineCache.save(this,dd,base,key,requested);}catch(Exception ignored){}}
-            JSONArray out=data,days=dd;String err=error;runOnUiThread(()->{if(isDestroyed()||id!=requestId)return;loading=false;if(out!=null){items=out;agendaStatus.setText("");setBanners(days,identity);renderAgenda();renderCurrent();showRequestedCompletion();}else agendaStatus.setText("동기화 실패: "+err);});});
+            JSONArray out=data,days=dd;String err=error;runOnUiThread(()->{if(isDestroyed()||id!=requestId||!base.equals(prefs.getString("address",""))||!key.equals(prefs.getString("token","")))return;loading=false;if(out!=null){items=out;agendaStatus.setText("");setBanners(days,identity);renderAgenda();renderCurrent();showRequestedCompletion();}else agendaStatus.setText("동기화 실패: "+err);});});
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
-    private void connection(){
-        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);int p=RoutineUi.dp(this,20);form.setPadding(p,p,p,p);
-        RoutineUi.label(form,"서버 주소",16);EditText address=new EditText(this);address.setSingleLine(true);address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);address.setHint("http://100.x.x.x:8765");address.setText(prefs.getString("address",""));RoutineUi.field(address);RoutineUi.append(form,address,4,8);
-        RoutineUi.label(form,"인증 키",16);EditText token=new EditText(this);token.setSingleLine(true);token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("token.txt 인증 키");token.setText(prefs.getString("token",""));RoutineUi.field(token);RoutineUi.append(form,token,4,8);
-        ScrollView scroll=new ScrollView(this);scroll.addView(form);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("서버 연결").setView(scroll).setNegativeButton("취소",null).setPositiveButton("저장 및 수신 시작",null).create();dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{if(startReception(address.getText().toString(),token.getText().toString())){dialog.dismiss();loadAgenda();}});
-    }
-    private boolean startReception(String address,String token){try{
-        String base=Api.validate(address),key=token.trim();if(!key.matches("[a-fA-F0-9]{64}"))throw new IllegalArgumentException("64자리 서버 인증 키를 입력하세요");
-        if(!base.equals(prefs.getString("address",""))||!key.equals(prefs.getString("token","")))ScheduleWake.clearIdentity(this);
-        if(!prefs.edit().putString("address",base).putString("token",key).putString("status","연결 중…").commit())throw new IllegalStateException("설정 저장 실패");
-        DeadlineWidget.renderAll(this);
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);return true;}
-        launch();return true;
-    }catch(Exception e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();return false;}}
-    private void launch(){if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){Toast.makeText(this,"알림 권한이 필요합니다",Toast.LENGTH_LONG).show();return;}prefs.edit().putBoolean("reception_requested",true).apply();startForegroundService(new Intent(this,ReminderService.class));}
-    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==10&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)launch();}
-    @Override protected void onResume(){super.onResume();ReceptionRestore.startIfRequested(this);ScheduleWake.refresh(this);handler.removeCallbacks(refresh);handler.post(refresh);loadAgenda();}
+    @Override protected void onResume(){super.onResume();String identity=DeadlineCache.identity(this);if(!identity.equals(agendaIdentity)){agendaIdentity=identity;requestId++;loading=false;items=new JSONArray();banners=new JSONArray();ddayCard.setVisibility(View.GONE);renderAgenda();render();}ReceptionRestore.startIfRequested(this);ScheduleWake.refresh(this);handler.removeCallbacks(refresh);handler.post(refresh);loadAgenda();}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
 }

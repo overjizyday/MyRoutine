@@ -87,13 +87,7 @@ public class WakeActivity extends Activity {
         button(root,"재생 종료").setOnClickListener(v->{
             stopService(new Intent(this,WakeSoundService.class));prefs.edit().putString("play_status","사용자 종료").apply();render();
         });
-        button(root,"정확한 알람 권한 설정").setOnClickListener(v->{
-            if(Build.VERSION.SDK_INT>=31&&!WakeAlarm.exact(this)){
-                try{startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));}
-                catch(ActivityNotFoundException e){message("시스템 설정에서 알람 및 리마인더 권한을 확인하세요.");}
-            }else message("정확한 알람 권한 허용됨");
-        });
-        button(root,"알림 권한 설정").setOnClickListener(v->requestNotifications());
+        button(root,"통합 권한 설정 열기").setOnClickListener(v->AppSettingsActivity.openPermissions(this));
         save=button(root,"알람 저장 및 예약");save.setOnClickListener(v->schedule());
         button(root,"예약 끄기 및 재생 종료").setOnClickListener(v->{
             if(ScheduleWake.enabled(this))linked.setChecked(false);WakeAlarm.disable(this);stopService(new Intent(this,WakeSoundService.class));prefs.edit().putString("play_status","사용자 종료").apply();render();
@@ -106,16 +100,10 @@ public class WakeActivity extends Activity {
     private void watchAlarm(){new AlertDialog.Builder(this).setTitle("MyRoutine Watch").setMessage("휴대폰의 수면 일정 종료 시각이 워치에 자동 동기화됩니다. 수면 일정 종료 시 자동 알람을 켜고 워치에서 스마트 기상을 활성화하세요. 워치에는 별도 고정 기상 시간이 없습니다. 조기 기상 시 휴대폰 음악을 재생하고, 재생 성공 전에는 정시 알람을 유지합니다.\n"+prefs.getString("watch_sync_status","동기화 대기")).setNegativeButton("닫기",null).setPositiveButton("지금 동기화",(d,w)->{if(!ScheduleWake.enabled(this)){message("수면 일정 종료 시 자동 알람을 먼저 켜세요.");return;}ScheduleWake.refresh(this);message("수면 일정 확인 요청");}).show();}
     private void showClock(){clock.setText(String.format(java.util.Locale.ROOT,"알람 시간: %02d:%02d",hour,minute));}
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    private void requestNotifications(){
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},81);
-        }else{
-            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
-        }
-    }
+    private void requestNotifications(){AppSettingsActivity.openPermissions(this);}
     private void schedule(){
         if(importing||ScheduleWake.enabled(this))return;
-        if(!WakeAlarm.exact(this)){message("정확한 알람 권한을 먼저 허용하세요.");return;}
+        if(!WakeAlarm.exact(this)){message("정확한 알람 권한을 먼저 허용하세요.");AppSettingsActivity.openPermissions(this);return;}
         if(!WakeAlarm.notifications(this)){requestNotifications();return;}
         int mask=0;for(int i=0;i<7;i++)if(days[i].isChecked())mask|=1<<i;
         if(once.isChecked())mask=0;else if(mask==0){message("반복 요일을 하나 이상 선택하세요.");return;}

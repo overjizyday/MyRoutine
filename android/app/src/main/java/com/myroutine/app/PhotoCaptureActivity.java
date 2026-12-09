@@ -75,7 +75,8 @@ public final class PhotoCaptureActivity extends ComponentActivity {
         root.addView(preview,new LinearLayout.LayoutParams(-1,0,1));
         shoot=RoutineUi.button(root,"촬영 및 첨부");shoot.setEnabled(false);
         shoot.setOnClickListener(v->take());
-        RoutineUi.button(root,"카메라 권한 허용 / 다시 연결").setOnClickListener(v->ensureCamera());
+        RoutineUi.button(root,"통합 권한 설정 열기").setOnClickListener(v->AppSettingsActivity.openPermissions(this));
+        RoutineUi.button(root,"카메라 다시 연결").setOnClickListener(v->ensureCamera());
         RoutineUi.button(root,"취소").setOnClickListener(v->finish());
         ensureCamera();
     }

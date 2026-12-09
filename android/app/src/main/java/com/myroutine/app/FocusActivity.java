@@ -43,7 +43,7 @@ public class FocusActivity extends Activity {
         autoFocus.setOnCheckedChangeListener((v,on)->{
             if(rendering)return;
             prefs.edit().putBoolean("enabled",on).putLong("revision",prefs.getLong("revision",0)+1).apply();
-            if(on){startReception();if(!FocusOverlay.usageGranted(this)||!Settings.canDrawOverlays(this))Toast.makeText(this,"아래 두 권한을 허용하면 자동 적용됩니다.",Toast.LENGTH_LONG).show();}
+            if(on){startReception();if(!FocusOverlay.usageGranted(this)||!Settings.canDrawOverlays(this))AppSettingsActivity.openPermissions(this);}
             else{FocusDnd.release(this);getSystemService(NotificationManager.class).cancel(41);}
             render();
         });
@@ -53,8 +53,7 @@ public class FocusActivity extends Activity {
         });
         button(root,"현재 집중 안전 종료").setOnClickListener(v->new AlertDialog.Builder(this).setTitle("현재 집중 종료").setMessage("필요한 경우 현재 앱 제한을 즉시 해제하고 자동 집중을 끕니다.").setNegativeButton("취소",null).setPositiveButton("종료",(d,w)->{prefs.edit().putBoolean("enabled",false).putLong("revision",prefs.getLong("revision",0)+1).apply();FocusDnd.release(this);try{startService(new Intent(this,ReminderService.class).setAction("STOP_FOCUS"));}catch(RuntimeException ignored){}render();}).show());
         button(root,"수신 서비스 다시 연결").setOnClickListener(v->startReception());
-        Switch dnd=new Switch(this);dnd.setText("집중 일정 중 자동 방해금지");dnd.setChecked(prefs.getBoolean("dnd_enabled",true));RoutineUi.append(root,dnd,4,4);dnd.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("dnd_enabled",on).apply();if(!on)FocusDnd.release(this);else if(!FocusDnd.granted(this))openSettings(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));});
-        button(root,"방해금지 권한 허용").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
+        Switch dnd=new Switch(this);dnd.setText("집중 일정 중 자동 방해금지");dnd.setChecked(prefs.getBoolean("dnd_enabled",true));RoutineUi.append(root,dnd,4,4);dnd.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("dnd_enabled",on).apply();if(!on)FocusDnd.release(this);else if(!FocusDnd.granted(this))AppSettingsActivity.openPermissions(this);});
         label(root,"Android 10 이상 · MyRoutine 규칙만 제어합니다. 전화, 알람, 반복 발신과 즐겨찾기 연락처 메시지는 허용합니다. 시스템에서 직접 해제할 수 있습니다.",14);
         label(root,"허용 앱 (이 기기에만 저장)",20);
         apps=label(root,"",16);
@@ -62,8 +61,7 @@ public class FocusActivity extends Activity {
         secureFolder=new Switch(this);secureFolder.setText("삼성 보안폴더 진입 제한");secureFolder.setChecked(prefs.getBoolean("block_secure_folder",true));RoutineUi.append(root,secureFolder,4,6);secureFolder.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("block_secure_folder",on).apply());
         label(root,"집중 홈에서 허용 앱을 바로 열 수 있습니다. MyRoutine 설정, 전화·긴급전화, 시스템 설정, Tailscale은 유지합니다. 필요한 다른 앱도 허용하세요. 명시적으로 비허용한 앱은 허용 목록보다 우선합니다. 보안폴더는 시스템이 진입 앱을 알려주는 경우에만 감지됩니다.",15);
         permissions=label(root,"",15);
-        button(root,"사용 정보 접근 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
-        button(root,"다른 앱 위에 표시 설정").setOnClickListener(v->openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
+        button(root,"통합 권한 설정 열기").setOnClickListener(v->AppSettingsActivity.openPermissions(this));
         label(root,"사용 정보는 전면 앱 확인에만 사용하고 저장하거나 서버에 전송하지 않습니다. 운영체제에서 오버레이를 제한할 수 있으며 앱 전환 감지 지연이 있을 수 있습니다.",15);
     }
     private void openCurrentDescription(){
@@ -74,7 +72,7 @@ public class FocusActivity extends Activity {
     private void startReception(){
         SharedPreferences config=getSharedPreferences("config",MODE_PRIVATE);
         if(config.getString("address","").isEmpty()||config.getString("token","").isEmpty()){
-            Toast.makeText(this,"먼저 메인 메뉴에서 서버 연결 및 인증을 저장하세요.",Toast.LENGTH_LONG).show();return;
+            Toast.makeText(this,"먼저 메인 메뉴의 설정에서 서버 연결을 저장하세요.",Toast.LENGTH_LONG).show();return;
         }
         config.edit().putBoolean("reception_requested",true).apply();
         try{startForegroundService(new Intent(this,ReminderService.class));}

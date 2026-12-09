@@ -31,10 +31,10 @@ public class LedgerActivity extends Activity {
         RoutineUi.label(root,"가계부",26);RoutineUi.button(root,"뒤로").setOnClickListener(v->finish());
         RoutineUi.label(root,"기기에 저장 · 선택형 개인 서버 동기화 · 신한 슈퍼SOL의 입금/출금 알림만 자동 기록. 계좌번호, 알림 원문 및 다른 앱 알림은 저장하지 않습니다. 은행 잔액이나 실제 전체 거래내역과 일치하지 않을 수 있습니다.",14);
         status=RoutineUi.label(root,"",15);
-        RoutineUi.button(root,"알림 접근 권한 설정").setOnClickListener(v->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        RoutineUi.button(root,"통합 권한 설정 열기").setOnClickListener(v->AppSettingsActivity.openPermissions(this));
         toggle=RoutineUi.button(root,"자동 기록 켜기");toggle.setOnClickListener(v->{
             if(prefs.getBoolean("enabled",false)){prefs.edit().putBoolean("enabled",false).apply();refreshStatus();return;}
-            if(!LedgerListener.granted(this)){Toast.makeText(this,"먼저 알림 접근 권한을 허용하세요.",Toast.LENGTH_LONG).show();return;}
+            if(!LedgerListener.granted(this)){Toast.makeText(this,"먼저 알림 접근 권한을 허용하세요.",Toast.LENGTH_LONG).show();AppSettingsActivity.openPermissions(this);return;}
             new AlertDialog.Builder(this).setTitle("자동 가계부 기록").setMessage("Android 알림 접근 권한은 다른 앱 알림도 볼 수 있는 권한입니다. MyRoutine은 슈퍼SOL 입출금 알림만 처리하고 기존 알림 이력은 가져오지 않습니다. 자동 기록을 켤까요?").setNegativeButton("취소",null).setPositiveButton("켜기",(d,w)->{prefs.edit().putBoolean("enabled",true).apply();if(!LedgerListener.connected)LedgerListener.requestRebind(LedgerListener.component(this));refreshStatus();}).show();
         });
         Switch sync=new Switch(this);sync.setText("개인 서버 동기화");sync.setChecked(LedgerSync.enabled(this));RoutineUi.append(root,sync,4,4);

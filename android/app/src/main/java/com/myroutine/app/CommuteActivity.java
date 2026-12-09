@@ -18,10 +18,9 @@ public class CommuteActivity extends Activity {
         RoutineUi.button(root,"뒤로").setOnClickListener(v->finish());
         RoutineUi.label(root,"선택형 기능입니다. 지정 일정 시간대에만 위치를 확인하며 GPS 좌표와 이동 이력은 서버에 전송하거나 저장하지 않습니다. 범위 이탈 시 해당 일정의 조회와 알림이 종료됩니다.",16);
         status=RoutineUi.label(root,"",16);
-        RoutineUi.button(root,"1. 정확한 위치 권한 허용").setOnClickListener(v->requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},70));
-        RoutineUi.button(root,"2. 앱 위치 권한 설정 (항상 허용)").setOnClickListener(v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        RoutineUi.button(root,"3. 통학 알림 켜기 / 다시 연결").setOnClickListener(v->{
-            if(!CommuteMonitor.permitted(this)){Toast.makeText(this,"정확한 위치 및 항상 허용 권한이 필요합니다.",Toast.LENGTH_LONG).show();return;}
+        RoutineUi.button(root,"통합 권한 설정 열기").setOnClickListener(v->AppSettingsActivity.openPermissions(this));
+        RoutineUi.button(root,"통학 알림 켜기 / 다시 연결").setOnClickListener(v->{
+            if(!CommuteMonitor.permitted(this)){Toast.makeText(this,"정확한 위치 및 항상 허용 권한이 필요합니다.",Toast.LENGTH_LONG).show();AppSettingsActivity.openPermissions(this);return;}
             SharedPreferences config=getSharedPreferences("config",MODE_PRIVATE);
             if(config.getString("address","").isEmpty()||config.getString("token","").isEmpty()||!getSystemService(NotificationManager.class).areNotificationsEnabled()){Toast.makeText(this,"서버 인증 및 알림 권한을 확인하세요.",Toast.LENGTH_LONG).show();return;}
             getSharedPreferences(CommuteMonitor.PREFS,MODE_PRIVATE).edit().putBoolean("enabled",true).apply();
