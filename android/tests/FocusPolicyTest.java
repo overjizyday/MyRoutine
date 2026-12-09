@@ -21,6 +21,12 @@ public class FocusPolicyTest {
         FocusPolicy next=new FocusPolicy(allow,deny,false,3000);
         check(!next.shouldBlock("video",false,true,false));
         check(!next.shouldBlock(FocusPolicy.SECURE_FOLDER,false,false,false));
-        System.out.println("Focus policy snapshot and Secure Folder: OK");
+        FocusPolicy shorter=p.reconcile(1000,1500);
+        check(shorter!=null&&shorter.active(1499)&&!shorter.active(1500));
+        check(shorter.shouldBlock("video",false,true,false));
+        FocusPolicy longer=p.reconcile(1000,4000);
+        check(longer!=null&&longer.active(3000)&&longer.shouldBlock("video",false,true,false));
+        check(p.reconcile(1000,0)==null&&p.reconcile(1000,1000)==null&&p.reconcile(2000,4000)==null);
+        System.out.println("Focus policy snapshot, schedule reconciliation and Secure Folder: OK");
     }
 }

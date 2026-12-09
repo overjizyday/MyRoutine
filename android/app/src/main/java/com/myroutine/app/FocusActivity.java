@@ -34,7 +34,7 @@ public class FocusActivity extends Activity {
         }
         label(root,"집중 모드",24);
         button(root,"뒤로").setOnClickListener(v->finish());
-        label(root,"자동 집중 스위치를 한 번 켜고 권한을 허용하면 매 일정마다 시작할 필요가 없습니다. 설정은 이 기기에 유지되며 서버 동기화로 변경되지 않습니다. 집중 옵션이 켜진 일정만 적용합니다. 기존 옵션이 비어 있으면 아래 테마를 사용합니다. 집중 시작 시 앱 제한을 확정합니다. 중간 설정 변경은 다음 집중부터 적용되며 필요하면 안전 종료할 수 있습니다.",16);
+        label(root,"자동 집중 스위치를 한 번 켜고 권한을 허용하면 매 일정마다 시작할 필요가 없습니다. 설정은 이 기기에 유지되며 서버 동기화로 변경되지 않습니다. 집중 옵션이 켜진 일정만 적용합니다. 기존 옵션이 비어 있으면 아래 테마를 사용합니다. 집중 시작 시 앱 제한을 확정합니다. 앱 제한 설정 변경은 다음 집중부터 적용됩니다. 일정 완료·삭제·집중 옵션 해제·시간 수정은 현재 집중에도 반영되며 필요하면 안전 종료할 수 있습니다.",16);
         state=label(root,"",18);description=button(root,"현재 집중 일정 설명 / 전체 복사");description.setOnClickListener(v->openCurrentDescription());
         theme=new EditText(this);theme.setSingleLine(true);theme.setHint("기존 일정용 테마 (예: 공부)");
         theme.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
