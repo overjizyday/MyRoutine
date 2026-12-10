@@ -6,8 +6,8 @@ android {
         applicationId 'com.myroutine.app'
         minSdk 30
         targetSdk 35
-        versionCode 52
-        versionName '0.13.13'
+        versionCode 53
+        versionName '0.13.14'
     }
     if (System.getenv("MYROUTINE_KEYSTORE")) {
         signingConfigs {

@@ -7,14 +7,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 try:
     from .lunar import lunar_date, lunar_occurrences
-    from . import calendar_io, transit, ledger
+    from . import calendar_io, transit, ledger, github_sync
 except ImportError:
     from lunar import lunar_date, lunar_occurrences
-    import calendar_io, transit, ledger
+    import calendar_io, transit, ledger, github_sync
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.13'
+VERSION = '0.13.14'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -60,6 +60,8 @@ class Store:
                 completed_at INTEGER NOT NULL, requires_photo INTEGER NOT NULL,
                 photo BLOB, photo_sha256 TEXT, attached_at INTEGER);
             CREATE INDEX IF NOT EXISTS occurrence_completions_day ON occurrence_completions(day);
+            CREATE TABLE IF NOT EXISTS occurrence_outcomes(key TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('partial','missed')), snapshot TEXT NOT NULL, recorded_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS occurrence_outcomes_day ON occurrence_outcomes(day);
             CREATE TABLE IF NOT EXISTS calendar_branches(
                 id TEXT PRIMARY KEY,name TEXT NOT NULL,created INTEGER NOT NULL,
                 state TEXT NOT NULL DEFAULT 'pending',content TEXT NOT NULL,summary TEXT NOT NULL,
@@ -338,6 +340,7 @@ class Store:
         # Completion is per occurrence, not per repeating schedule. Plan IDs are stable across time edits.
         with self.db() as db:
             records={r['key']:dict(r) for r in db.execute('SELECT key,completed_at,requires_photo,photo_sha256 FROM occurrence_completions')}
+            outcomes={r['key']:r['status'] for r in db.execute('SELECT key,status FROM occurrence_outcomes')}
         visible=[]
         for r in rows:
             r.setdefault('description','')
@@ -346,6 +349,7 @@ class Store:
                 record=records.get(key)
                 r['completion_key']=key
                 r['completed']=bool(record or r.get('completed'))
+                r['outcome']='completed' if r['completed'] else outcomes.get(key,'unrecorded')
                 r['photo']=bool(record['requires_photo']) if record else bool(r.get('photo'))
                 r['photo_attached']=bool(record and record['photo_sha256'])
                 r['photo_pending']=r['completed'] and r['photo'] and not r['photo_attached']
@@ -355,6 +359,25 @@ class Store:
     @staticmethod
     def completion_key(row,day_start):
         return row['source']+':'+row['id']+':'+str(calendar_io.midnight(date.fromisoformat(row['plan_day'])) if row['source']=='plan' and row.get('plan_day') else day_start if row['source']=='plan' else row['start'])
+    def record_outcome(self,day,key,status):
+        self.plan_date(day)
+        if not isinstance(key,str) or len(key)>180 or status not in ('partial','missed','unrecorded'):
+            raise ValueError('일정 상태 확인')
+        row=next((r for r in self.agenda(day,True)['items'] if r.get('completion_key')==key),None)
+        if not row or row.get('completed') or row['start']>time.time():
+            raise ValueError('시작한 미완료 일정만 변경할 수 있습니다')
+        day=row.get('plan_day',day)
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM occurrence_completions WHERE key=?',(key,)).fetchone():
+                raise ValueError('이미 완료된 일정입니다')
+            if status=='unrecorded':
+                db.execute('DELETE FROM occurrence_outcomes WHERE key=?',(key,))
+            else:
+                db.execute('INSERT INTO occurrence_outcomes VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET day=excluded.day,status=excluded.status,snapshot=excluded.snapshot,recorded_at=excluded.recorded_at',
+                           (key,day,status,json.dumps(row,ensure_ascii=False),int(time.time())))
+        return dict(key=key,outcome=status,completed=False)
+
     def complete_occurrence(self,day,key):
         self.plan_date(day)
         if not isinstance(key,str) or len(key)>180: raise ValueError('일정 식별자 확인')
@@ -379,6 +402,7 @@ class Store:
                         uid=item.get('id') or hashlib.sha256((day+':'+str(i)).encode()).hexdigest()[:32]
                         if uid==row['id']: item.update(id=uid,completed=True)
                     db.execute('UPDATE daily_plans SET items=?,updated=? WHERE day=?',(json.dumps(items,ensure_ascii=False),stamp,day))
+            db.execute('DELETE FROM occurrence_outcomes WHERE key=?',(key,))
             result=db.execute('SELECT requires_photo,photo_sha256 FROM occurrence_completions WHERE key=?',(key,)).fetchone()
         return dict(key=key,completed=True,photo_pending=bool(result['requires_photo'] and not result['photo_sha256']))
     def attach_evidence(self,key,encoded,sha):
@@ -897,6 +921,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/themes':
                     s.save_themes(data.get('themes')); return self.respond(200,{'themes':s.themes()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(data.get('day')))
+                if path=='/api/outcome': return self.respond(200,s.record_outcome(data.get('day'),data.get('key'),data.get('status')))
                 if path=='/api/completion': return self.respond(200,s.complete_occurrence(data.get('day'),data.get('key')))
                 if path=='/api/completion/photo': return self.respond(200,s.attach_evidence(data.get('key'),data.get('jpeg'),data.get('sha256')))
                 if path=='/api/review': return self.respond(200,s.review(data.get('day')))
@@ -981,6 +1006,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
+    github_sync.start(store,args.data,stop,KST)
     print(f'MyRoutine v{VERSION} | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass

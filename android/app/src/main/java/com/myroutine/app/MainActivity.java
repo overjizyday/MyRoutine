@@ -114,8 +114,9 @@ public class MainActivity extends Activity {
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
     private void confirmCompletion(JSONObject item,String day){
         if(completing)return;
-        new AlertDialog.Builder(this).setTitle("일정 완료").setMessage(item.optString("title")+"을(를) 실제로 완료했나요?")
-            .setNegativeButton("취소",null).setPositiveButton("완료",(d,w)->complete(item,day)).show();
+        new AlertDialog.Builder(this).setTitle(item.optString("title")+" · 수행 결과")
+            .setItems(new String[]{"✓ 완료","△ 부분 완료","× 미수행","기록 취소"},(d,w)->{if(w==0)complete(item,day);else recordOutcome(item,day,new String[]{"","partial","missed","unrecorded"}[w]);})
+            .setNegativeButton("닫기",null).show();
     }
     private void showRequestedCompletion(){
         if(requestedCompletion==null)return;
@@ -183,9 +184,10 @@ public class MainActivity extends Activity {
                     if(file.isFile())RoutineUi.button(card,"다시 촬영").setOnClickListener(v->openEvidence(key));
                 }else if(!x.optBoolean("completed")){
                     if(x.optLong("end")<System.currentTimeMillis()/1000)RoutineUi.label(card,"지난 일정 · 미완료",14);
-                    RoutineUi.button(card,"완료").setOnClickListener(v->new AlertDialog.Builder(this)
-                        .setTitle("일정 완료").setMessage(x.optString("title")+"을(를) 실제로 완료했나요?"+(x.optBoolean("photo")?" 완료 후 사진 첨부를 요청합니다.":""))
-                        .setNegativeButton("취소",null).setPositiveButton("완료",(d,w)->complete(x,day)).show());
+                    String outcome=x.optString("outcome");
+                    if(outcome.equals("partial"))RoutineUi.label(card,"△ 부분 완료",14);
+                    if(outcome.equals("missed"))RoutineUi.label(card,"× 미수행",14);
+                    RoutineUi.button(card,"수행 결과 기록").setOnClickListener(v->confirmCompletion(x,day));
                 }
             }
         }
@@ -193,6 +195,19 @@ public class MainActivity extends Activity {
         if(pending.getChildCount()>0){RoutineUi.label(agenda,"지난 일정 / 사진 첨부 대기",18);agenda.addView(pending);}
     }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingPhoto",pendingPhoto);state.putString("pendingKey",pendingKey);}
+    private void recordOutcome(JSONObject item,String day,String outcome){
+        if(completing)return;
+        String base=prefs.getString("address",""),token=prefs.getString("token","");
+        completing=true;
+        worker.execute(()->{
+            String error=null;
+            try{Api.request(this,base,token,"/api/outcome",new JSONObject().put("day",day).put("key",item.optString("completion_key")).put("status",outcome));}
+            catch(Exception e){error=e.getMessage();}
+            String reason=error;
+            runOnUiThread(()->{completing=false;if(isDestroyed()||isFinishing())return;
+                if(reason!=null)agendaStatus.setText("기록 저장 실패: "+reason);else loadAgenda();});
+        });
+    }
     private void complete(JSONObject item,String day){
         if(completing)return;
         String key=item.optString("completion_key"),base=prefs.getString("address",""),token=prefs.getString("token","");
