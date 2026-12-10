@@ -21,6 +21,7 @@ public class AppSettingsActivity extends Activity {
     private LinearLayout permissions;
     private final ArrayList<Row> rows=new ArrayList<>();
     private boolean startAfterNotifications;
+    private TextView syncState; private CheckBox syncDescriptions,syncCommands; private Spinner syncSet; private EditText syncInterval; private Button syncSave,syncNow; private boolean syncBusy; private final ArrayList<String> syncIds=new ArrayList<>();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,1500);}};
     private static final int NOTIFY=101, LOCATION=102, CAMERA=103;
@@ -46,6 +47,15 @@ public class AppSettingsActivity extends Activity {
         RoutineUi.button(server,"인증 해제").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(d,w)->{
             stopReception("인증 해제");prefs.edit().remove("address").remove("token").apply();ScheduleWake.clearIdentity(this);DeadlineWidget.renderAll(this);address.setText("");token.setText("");render();
         }).show());
+        LinearLayout sync=RoutineUi.card(root);RoutineUi.label(sync,"GitHub 동기화 / GPT 연동",21);
+        syncState=RoutineUi.label(sync,"상태 확인 전",14);
+        syncDescriptions=new CheckBox(this);syncDescriptions.setText("일정 상세 설명 공유");sync.addView(syncDescriptions);
+        syncCommands=new CheckBox(this);syncCommands.setText("미래 일정 원격 변경 허용");sync.addView(syncCommands);
+        RoutineUi.label(sync,"선택한 일정 세트만 원본 JSON 공유 및 교체 가능 · Git 기록에 남을 수 있습니다.",13);
+        syncSet=new Spinner(this);sync.addView(syncSet);syncInterval=field(sync,"자동 동기화 간격 (분)","1~60","5",InputType.TYPE_CLASS_NUMBER);
+        syncSave=RoutineUi.button(sync,"AI 연동 권한 및 간격 저장");syncSave.setEnabled(false);syncSave.setOnClickListener(v->saveSync());
+        syncNow=RoutineUi.button(sync,"지금 동기화");syncNow.setEnabled(false);syncNow.setOnClickListener(v->syncRequest("/api/github-sync/run",new org.json.JSONObject()));
+        RoutineUi.button(sync,"동기화 설정 다시 불러오기").setOnClickListener(v->syncRequest("/api/github-sync",null));
         permissions=RoutineUi.card(root);RoutineUi.label(permissions,"권한 설정",21);summary=RoutineUi.label(permissions,"",16);
         RoutineUi.label(permissions,"현재 휴대폰 권한 상태 · 각 항목을 눌러 시스템에서 직접 허용하거나 해제하세요. 사용하는 기능에 필요한 권한만 허용하면 됩니다.",14);
         RoutineUi.button(permissions,"다음 미허용 권한 설정").setOnClickListener(v->{
@@ -68,6 +78,36 @@ public class AppSettingsActivity extends Activity {
         RoutineUi.label(permissions,"워치 권한(심박 센서 등)은 별도 기기 권한이므로 MyRoutine Watch에서 설정하세요.",13);
         render();
         if(getIntent().getBooleanExtra("permissions",false))scroll.post(()->scroll.smoothScrollTo(0,permissions.getTop()));
+    }
+    private void saveSync(){
+        try{
+            int n=Integer.parseInt(syncInterval.getText().toString());
+            int pos=syncSet.getSelectedItemPosition();
+            if(n<1||n>60||pos<0||pos>=syncIds.size())throw new IllegalArgumentException();
+            org.json.JSONObject data=new org.json.JSONObject().put("interval_minutes",n).put("descriptions_enabled",syncDescriptions.isChecked()).put("commands_enabled",syncCommands.isChecked()).put("selected_set",syncIds.get(pos));
+            new AlertDialog.Builder(this).setMessage("선택한 권한과 일정 세트를 서버에 저장할까요? 공유 내용은 비공개 GitHub 기록에 남을 수 있습니다.").setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->syncRequest("/api/github-sync/settings",data)).show();
+        }catch(Exception e){toast("간격 및 일정 세트를 확인하세요.");}
+    }
+    private void syncRequest(String path,org.json.JSONObject data){
+        if(syncBusy)return;
+        String base=prefs.getString("address",""),key=prefs.getString("token","");
+        if(base.isEmpty()||key.isEmpty()){syncState.setText("서버 연결 필요");return;}
+        syncBusy=true;syncSave.setEnabled(false);syncNow.setEnabled(false);
+        syncState.setText("요청 중…");
+        new Thread(()->{
+            org.json.JSONObject result=null;try{result=Api.request(this,base,key,path,data);}catch(Exception ignored){}
+            org.json.JSONObject s=result;
+            runOnUiThread(()->{
+                syncBusy=false;if(isDestroyed()||isFinishing())return;
+                if(!base.equals(prefs.getString("address",""))||!key.equals(prefs.getString("token","")))return;
+                if(s==null){syncState.setText("조회 또는 저장 실패 · 서버 버전 확인");return;}
+                syncDescriptions.setChecked(s.optBoolean("descriptions_enabled"));syncCommands.setChecked(s.optBoolean("commands_enabled"));syncInterval.setText(String.valueOf(s.optInt("interval_minutes",5)));
+                ArrayList<String> labels=new ArrayList<>();syncIds.clear();syncIds.add("");labels.add("선택 안 함");org.json.JSONArray sets=s.optJSONArray("available_sets");
+                if(sets!=null)for(int i=0;i<sets.length();i++){org.json.JSONObject item=sets.optJSONObject(i);if(item!=null){syncIds.add(item.optString("id"));labels.add(item.optString("name")+(item.optBoolean("enabled")?" (활성)":""));}}
+                ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);syncSet.setAdapter(adapter);syncSet.setSelection(Math.max(0,syncIds.indexOf(s.optString("selected_set"))));
+                boolean enabled=s.optBoolean("enabled");syncState.setText(!enabled?"GitHub 토큰 미설정":s.optBoolean("running")||s.optBoolean("queued")?"동기화 중 / 대기 중":"상태: "+s.optString("result"));syncSave.setEnabled(true);syncNow.setEnabled(enabled);
+            });
+        },"github-settings").start();
     }
     private EditText field(LinearLayout root,String title,String hint,String value,int type){
         RoutineUi.label(root,title,15);EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(type);e.setHint(hint);e.setText(value);RoutineUi.field(e);RoutineUi.append(root,e,3,8);return e;
@@ -117,7 +157,7 @@ public class AppSettingsActivity extends Activity {
         for(Row r:rows){boolean supported=r.supported.getAsBoolean(),allowed=supported&&r.allowed.getAsBoolean();if(supported){total++;if(allowed)ok++;}r.state.setText(!supported?"지원 안 함":allowed?"허용":"미허용");r.state.setTextColor(!supported?RoutineUi.MUTED:allowed?RoutineUi.ACCENT:0xffa34a28);}
         summary.setText(ok+" / "+total+" 권한 허용");
     }
-    @Override protected void onResume(){super.onResume();if(startAfterNotifications&&WakeAlarm.notifications(this))launch();main.removeCallbacks(refresh);main.post(refresh);}
+    @Override protected void onResume(){super.onResume();if(startAfterNotifications&&WakeAlarm.notifications(this))launch();main.removeCallbacks(refresh);main.post(refresh);syncRequest("/api/github-sync",null);}
     @Override protected void onPause(){main.removeCallbacks(refresh);super.onPause();}
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] results){super.onRequestPermissionsResult(request,names,results);if(request==NOTIFY&&startAfterNotifications){if(WakeAlarm.notifications(this))launch();else startAfterNotifications=false;}render();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("start_after_notifications",startAfterNotifications);}

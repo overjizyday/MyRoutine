@@ -6,8 +6,8 @@ android {
         applicationId 'com.myroutine.app'
         minSdk 26
         targetSdk 35
-        versionCode 55
-        versionName '0.13.16'
+        versionCode 56
+        versionName '0.13.17'
     }
     // Optional private signing key, supplied outside the repository.
     if (System.getenv("MYROUTINE_KEYSTORE")) {

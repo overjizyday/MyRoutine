@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 URL = 'https://api.github.com/repos/overjizyday/MyRoutine-Sync/contents/schedule.json'
-FIELDS = ('id','source','title','theme','start','end','completion_key','key','plan_day','all_day','lock','skipped','completed','outcome','completed_at')
+FIELDS = ('id','source','title','theme','start','end','completion_key','key','plan_day','all_day','lock','skipped','completed','outcome','completed_at','set_id','set_name')
 
 def snapshot(store, tz, now=None):
     now = int(time.time()) if now is None else now
@@ -46,7 +46,7 @@ def snapshot(store, tz, now=None):
     return dict(schema_version=1,today=today.isoformat(),days=days,descriptions_enabled=descriptions,commands_enabled=store.setting('github_sync_commands',False))
 
 def request(token, method='GET', payload=None, filename='schedule.json'):
-    if filename not in ('schedule.json','commands.json','results.json'): raise ValueError('invalid filename')
+    if filename not in ('schedule.json','commands.json','results.json','selected-set.json','set-update.json','set-result.json'): raise ValueError('invalid filename')
     headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','User-Agent':'MyRoutine-Sync'}
     data=None if payload is None else json.dumps(payload).encode()
     if data is not None: headers['Content-Type']='application/json'
@@ -100,6 +100,32 @@ def process_commands(store,token,tz):
     request(token,'PUT',body,filename='results.json')
 
 
+def publish_document(token, filename, payload):
+    previous,sha=read_document(token,filename)
+    if previous==payload: return False
+    body={'message':'Update '+filename,'content':base64.b64encode(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode()).decode()}
+    if sha: body['sha']=sha
+    request(token,'PUT',body,filename=filename)
+    return True
+
+def process_set(store,token,tz):
+    if __package__:
+        from . import github_sets
+    else:
+        import github_sets
+    bid=store.setting('github_sync_set','')
+    if not bid or not store.setting('github_sync_descriptions',False):
+        # Remove the current published content on revocation, not historical Git commits.
+        previous,_=read_document(token,'selected-set.json')
+        if previous is not None: publish_document(token,'selected-set.json',{'schema_version':1,'enabled':False})
+        return
+    if store.setting('github_sync_commands',False):
+        update,_=read_document(token,'set-update.json')
+        if update is not None:
+            result=github_sets.apply(store,update,tz)
+            if result is not None: publish_document(token,'set-result.json',result)
+    publish_document(token,'selected-set.json',github_sets.export(store,bid))
+
 def interval_value(value):
     if type(value) is not int or not 1 <= value <= 60:
         raise ValueError('동기화 간격은 1~60분의 정수입니다')
@@ -125,7 +151,11 @@ class SyncController:
             return dict(enabled=bool(self.token), interval_minutes=self.minutes,
                         queued=self.pending, running=self.running,
                         last_checked=self.last_checked, last_uploaded=self.last_uploaded,
-                        result=self.result, descriptions_enabled=self.store.setting('github_sync_descriptions',False), commands_enabled=self.store.setting('github_sync_commands',False))
+                        result=self.result, descriptions_enabled=self.store.setting('github_sync_descriptions',False), commands_enabled=self.store.setting('github_sync_commands',False), selected_set=self.store.setting('github_sync_set',''), available_sets=self.available_sets())
+
+    def available_sets(self):
+        with self.store.db() as db:
+            return [dict(id=r['id'],name=r['name'],enabled=bool(r['enabled'])) for r in db.execute("SELECT b.id,b.name,s.enabled FROM calendar_branches b JOIN calendar_sets s ON s.branch_id=b.id WHERE b.state='pending' ORDER BY b.name,b.id")]
 
     def trigger(self):
         with self.condition:
@@ -135,7 +165,8 @@ class SyncController:
             self.condition.notify()
             return self.status()
 
-    def configure(self, minutes=None, descriptions=None, commands=None):
+    def configure(self, minutes=None, descriptions=None, commands=None, selected_set=None):
+        if selected_set is not None and (not isinstance(selected_set,str) or (selected_set and selected_set not in {x['id'] for x in self.available_sets()})): raise ValueError('일정 세트 선택 확인')
         if descriptions is not None and type(descriptions) is not bool: raise ValueError('설명 동기화 설정 확인')
         if commands is not None and type(commands) is not bool: raise ValueError('일정 변경 설정 확인')
         if minutes is None: minutes=self.minutes
@@ -145,7 +176,8 @@ class SyncController:
             self.minutes = minutes
             if descriptions is not None: self.store.put_setting('github_sync_descriptions',descriptions)
             if commands is not None: self.store.put_setting('github_sync_commands',commands)
-            if descriptions is not None or commands is not None: self.pending=bool(self.token)
+            if selected_set is not None: self.store.put_setting('github_sync_set',selected_set)
+            if descriptions is not None or commands is not None or selected_set is not None: self.pending=bool(self.token)
             self.next_due = time.monotonic() + minutes * 60
             self.condition.notify()
             return self.status()
@@ -165,6 +197,12 @@ class SyncController:
                     try: process_commands(self.store,self.token,self.tz)
                     except Exception as exc: print('GitHub commands: '+type(exc).__name__,flush=True)
                 changed = sync_once(self.store,self.token,self.tz)
+                try: process_set(self.store,self.token,self.tz)
+                except Exception as exc:
+                    print('GitHub set sync: '+type(exc).__name__,flush=True)
+                    result='error'
+                    if changed: self.last_uploaded=datetime.now(self.tz).isoformat()
+                    raise
                 result = 'updated' if changed else 'unchanged'
                 if changed: print('GitHub sync: updated',flush=True)
             except Exception as exc:

@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.16'
+VERSION = '0.13.17'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -904,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path in ('/api/github-sync/run','/api/github-sync/settings'):
                     controller=self.server.github_sync
                     if controller is None: raise ValueError('GitHub 동기화 미설정')
-                    return self.respond(200,controller.trigger() if path.endswith('/run') else controller.configure(data.get('interval_minutes'),data.get('descriptions_enabled'),data.get('commands_enabled')))
+                    return self.respond(200,controller.trigger() if path.endswith('/run') else controller.configure(data.get('interval_minutes'),data.get('descriptions_enabled'),data.get('commands_enabled'),data.get('selected_set')))
                 if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))
                 if path=='/api/ledger/read': return self.respond(200,ledger.read(s,data.get('period')))
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))

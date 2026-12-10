@@ -223,3 +223,6 @@ GitHub 동기화는 선택 기능이다. 비공개 저장소 `overjizyday/MyRout
 
 ## v0.13.16 AI 연동
 웹의 GitHub 동기화 영역에서 설명 공유와 원격 시간 변경을 각각 명시적으로 허용한다(기본 꺼짐). 설명은 과거 Git 기록에도 남을 수 있다. commands.json은 {schema_version:1,commands:[{id,action:"move",source:"plan" 또는 "block",item_id,day,expected_start,expected_end,expected_title,start,end,expires_at}]} 형식이며 시간은 Unix 초, day는 KST 날짜. 미래의 같은 날짜 내 일정만, 24시간 이내 만료, 완료/부분/미수행 기록 및 반복·종일·집중·습관 일정 보호. 계획 수정 후 재확정 필요. 명령 ID는 재사용하지 않는다. results.json에서 처리 결과 확인. 수업이나 일정 세트 등은 직접 수정해야 한다. 다른 종류의 일정과 충돌 여부는 요청 작성자가 확인해야 한다. 삭제/추가/날짜 이동은 미지원. Google Drive는 ChatGPT 연결 기능을 이용하며 서버가 Drive 인증 정보를 저장하지 않는다.
+
+## v0.13.17 일정 세트 GPT 연동
+웹 또는 Android 설정에서 설명 공유, 원격 변경 및 대상 일정 세트를 선택한다. 비공개 Sync 저장소의 selected-set.json에 대상 원본과 revision이 저장된다. set-update.json에 id,set_id,expected_revision,expires_at(Unix 초),calendar(원본 수정본)를 넣으면 다음 동기화에서 해당 세트의 미래 하루 계획만 검증 후 반영한다. Main, 다른 세트, 수업·블록, 과거/수행 기록은 변경하지 않는다. set-result.json에 결과를 기록한다. 기존 세트 선택을 해제하면 현재 공유본을 비활성 표시로 교체하나 Git 과거 이력은 남는다. 일정 충돌 검토는 요청 작성자가 수행한다.

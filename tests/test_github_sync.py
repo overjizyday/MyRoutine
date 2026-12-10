@@ -21,7 +21,8 @@ class GitHubSyncTests(unittest.TestCase):
             self.assertEqual(request.call_args.args[2]['sha'],'old')
 
     def test_settings_and_coalesced_requests(self):
-        store=Mock()
+        from unittest.mock import MagicMock
+        store=MagicMock()
         store.setting.side_effect=lambda key,default:default
         controller=github_sync.SyncController(store,'fake',threading.Event(),timezone.utc)
         self.assertEqual(controller.status()['interval_minutes'],5)
