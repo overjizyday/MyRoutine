@@ -17,7 +17,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone,currentDescription,focusHome;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion;
-    private LinearLayout agenda; private Button retryPhotos;
+    private LinearLayout agenda; private Button retryPhotos,githubNow,githubSettings; private TextView githubStatus; private boolean githubBusy; private int githubMinutes=5; private long githubNextPoll;
     private LocalDate selected=LocalDate.now(DeadlineDay.KST);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private String agendaIdentity="";
@@ -27,7 +27,7 @@ public class MainActivity extends Activity {
     private String pendingPhoto,pendingKey; private boolean completing;
     private SharedPreferences prefs,focus;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private final Runnable refresh=new Runnable(){public void run(){render();if(System.currentTimeMillis()-lastLoad>30000&&!loading&&!completing)loadAgenda();handler.postDelayed(this,1000);}};
+    private final Runnable refresh=new Runnable(){public void run(){render();if(System.currentTimeMillis()>=githubNextPoll&&!githubBusy)githubRequest(null,null);if(System.currentTimeMillis()-lastLoad>30000&&!loading&&!completing)loadAgenda();handler.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle state){
         super.onCreate(state);prefs=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
         ReminderService.channels(this);
@@ -60,6 +60,11 @@ public class MainActivity extends Activity {
         currentDone=RoutineUi.button(hero,"일정 완료");currentDone.setVisibility(View.GONE);currentDescription=RoutineUi.button(hero,"현재 일정 설명");currentDescription.setVisibility(View.GONE);
         focusHome=RoutineUi.button(hero,"집중 화면 열기 ›");focusHome.setVisibility(View.GONE);focusHome.setOnClickListener(v->openFocusHome());
         agendaStatus=RoutineUi.label(root,"",14);
+        LinearLayout syncCard=RoutineUi.card(root);
+        RoutineUi.label(syncCard,"GitHub 동기화",18);
+        githubStatus=RoutineUi.label(syncCard,"상태 확인 전",13);
+        githubNow=RoutineUi.button(syncCard,"지금 동기화");githubNow.setEnabled(false);githubNow.setOnClickListener(v->githubRequest("/api/github-sync/run",new JSONObject()));
+        githubSettings=RoutineUi.button(syncCard,"자동 동기화 간격");githubSettings.setOnClickListener(v->editGithubInterval());
         RoutineUi.label(root,"하루 시간표",22);
         agenda=new LinearLayout(this);agenda.setOrientation(LinearLayout.VERTICAL);root.addView(agenda);
         RoutineUi.button(root,"새로고침").setOnClickListener(v->loadAgenda());
@@ -277,6 +282,38 @@ public class MainActivity extends Activity {
     private void classException(JSONObject x,LocalDate day){
         String base=prefs.getString("address",""),key=prefs.getString("token","");
         worker.execute(()->{try{Api.request(this,base,key,"/api/timetable/skip",new JSONObject().put("id",x.optString("id")).put("day",day.toString()).put("skip",!x.optBoolean("skipped")));runOnUiThread(()->{if(!isDestroyed())loadAgenda();});}catch(Exception e){runOnUiThread(()->{if(!isDestroyed())agendaStatus.setText("변경 실패: "+e.getMessage());});}});
+    }
+    private void editGithubInterval(){
+        EditText field=new EditText(this);field.setInputType(InputType.TYPE_CLASS_NUMBER);field.setText(String.valueOf(githubMinutes));
+        new AlertDialog.Builder(this).setTitle("자동 동기화 간격 (1~60분)").setView(field).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->{
+            try{int n=Integer.parseInt(field.getText().toString());if(n<1||n>60)throw new IllegalArgumentException();githubRequest("/api/github-sync/settings",new JSONObject().put("interval_minutes",n));}
+            catch(Exception e){Toast.makeText(this,"1~60분을 입력하세요",Toast.LENGTH_SHORT).show();}
+        }).show();
+    }
+    private String githubTime(JSONObject data,String key){
+        try{return java.time.OffsetDateTime.parse(data.getString(key)).atZoneSameInstant(DeadlineDay.KST).format(DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"));}
+        catch(Exception e){return "—";}
+    }
+    private void githubRequest(String path,JSONObject body){
+        if(githubBusy||isDestroyed())return;
+        githubNextPoll=System.currentTimeMillis()+5000;
+        String base=prefs.getString("address",""),token=prefs.getString("token","");
+        if(base.isEmpty()||token.isEmpty()){githubStatus.setText("서버 연결 필요");githubNow.setEnabled(false);return;}
+        githubBusy=true;githubNow.setEnabled(false);
+        if(body!=null)githubStatus.setText("요청 중…");
+        worker.execute(()->{
+            JSONObject result=null;try{result=Api.request(this,base,token,path==null?"/api/github-sync":path,body);}catch(Exception ignored){}
+            JSONObject data=result;
+            runOnUiThread(()->{
+                githubBusy=false;if(isDestroyed()||isFinishing())return;
+                if(!base.equals(prefs.getString("address",""))||!token.equals(prefs.getString("token","")))return;
+                if(data==null){githubStatus.setText("동기화 상태 조회 실패 (서버 버전 및 연결 확인)");return;}
+                githubMinutes=data.optInt("interval_minutes",5);boolean enabled=data.optBoolean("enabled"),active=data.optBoolean("running")||data.optBoolean("queued");
+                String status=!enabled?"토큰 미설정":active?"동기화 중 / 대기 중":switch(data.optString("result")){case "updated"->"업로드 완료";case "unchanged"->"변경 사항 없음";case "error"->"동기화 오류 (서버 로그 확인)";default->"아직 확인 전";};
+                githubStatus.setText(status+" · 자동 "+githubMinutes+"분\n마지막 확인 "+githubTime(data,"last_checked")+"\n마지막 업로드 "+githubTime(data,"last_uploaded"));
+                githubNow.setEnabled(enabled&&!active);githubNextPoll=System.currentTimeMillis()+(active?2000:15000);
+            });
+        });
     }
     private void loadAgenda(){
         SettingsSync.request();lastLoad=System.currentTimeMillis();String base=prefs.getString("address",""),key=prefs.getString("token","");

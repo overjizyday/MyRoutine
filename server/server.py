@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.14'
+VERSION = '0.13.15'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -893,12 +893,17 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/themes': return self.respond(200,{'themes':s.themes()})
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
+                if path=='/api/github-sync': return self.respond(200,self.server.github_sync.status() if self.server.github_sync else {'enabled':False,'interval_minutes':5,'result':'never'})
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
+                if path in ('/api/github-sync/run','/api/github-sync/settings'):
+                    controller=self.server.github_sync
+                    if controller is None: raise ValueError('GitHub 동기화 미설정')
+                    return self.respond(200,controller.trigger() if path.endswith('/run') else controller.configure(data.get('interval_minutes')))
                 if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))
                 if path=='/api/ledger/read': return self.respond(200,ledger.read(s,data.get('period')))
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))
@@ -982,7 +987,7 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads=True
     def __init__(self,addr,store,token):
-        super().__init__(addr,Handler); self.store=store; self.token=token
+        super().__init__(addr,Handler); self.store=store; self.token=token; self.github_sync=None
 
 def load_token(directory):
     path=directory/'token.txt'
@@ -1006,7 +1011,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
-    github_sync.start(store,args.data,stop,KST)
+    server.github_sync=github_sync.start(store,args.data,stop,KST)
     print(f'MyRoutine v{VERSION} | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass

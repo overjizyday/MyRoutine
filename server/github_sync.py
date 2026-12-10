@@ -67,21 +67,86 @@ def sync_once(store,token,tz):
     request(token,'PUT',body)
     return True
 
+def interval_value(value):
+    if type(value) is not int or not 1 <= value <= 60:
+        raise ValueError('동기화 간격은 1~60분의 정수입니다')
+    return value
+
+
+class SyncController:
+    """Single worker, coalesced manual requests, independent periodic deadline."""
+    def __init__(self, store, token, stop, tz):
+        import threading
+        self.store, self.token, self.stop, self.tz = store, token, stop, tz
+        self.condition = threading.Condition()
+        self.minutes = interval_value(store.setting('github_sync_minutes', 5))
+        self.pending = bool(token)
+        self.running = False
+        self.last_checked = store.setting('github_sync_checked', None)
+        self.last_uploaded = store.setting('github_sync_uploaded', None)
+        self.result = store.setting('github_sync_result', 'never')
+        self.next_due = time.monotonic() + self.minutes * 60
+
+    def status(self):
+        with self.condition:
+            return dict(enabled=bool(self.token), interval_minutes=self.minutes,
+                        queued=self.pending, running=self.running,
+                        last_checked=self.last_checked, last_uploaded=self.last_uploaded,
+                        result=self.result)
+
+    def trigger(self):
+        with self.condition:
+            if not self.token: raise ValueError('GitHub 토큰이 설정되지 않았습니다')
+            # Requests during a run coalesce into at most one follow-up.
+            self.pending = True
+            self.condition.notify()
+            return self.status()
+
+    def configure(self, minutes):
+        minutes = interval_value(minutes)
+        with self.condition:
+            self.store.put_setting('github_sync_minutes', minutes)
+            self.minutes = minutes
+            self.next_due = time.monotonic() + minutes * 60
+            self.condition.notify()
+            return self.status()
+
+    def run(self):
+        while not self.stop.is_set():
+            with self.condition:
+                while not self.stop.is_set() and not self.pending and time.monotonic() < self.next_due:
+                    self.condition.wait(min(1, max(0, self.next_due-time.monotonic())))
+                if self.stop.is_set(): return
+                if time.monotonic() >= self.next_due:
+                    self.next_due = time.monotonic() + self.minutes * 60
+                self.pending, self.running = False, True
+            result = 'error'
+            try:
+                changed = sync_once(self.store,self.token,self.tz)
+                result = 'updated' if changed else 'unchanged'
+                if changed: print('GitHub sync: updated',flush=True)
+            except Exception as exc:
+                print('GitHub sync: '+type(exc).__name__,flush=True)
+            stamp = datetime.now(self.tz).isoformat()
+            with self.condition:
+                self.last_checked, self.result = stamp, result
+                if result == 'updated': self.last_uploaded = stamp
+                self.running = False
+                try:
+                    for name,value in [('checked',self.last_checked),('uploaded',self.last_uploaded),('result',result)]:
+                        self.store.put_setting('github_sync_'+name,value)
+                except Exception:
+                    print('GitHub sync: status persistence failed',flush=True)
+
+
 def start(store,data,stop,tz):
     import threading
     token=os.environ.get('MYROUTINE_GITHUB_TOKEN','').strip()
     if not token:
         try: token=(data/'github_token.txt').read_text().strip()
-        except FileNotFoundError: return
-        except OSError:
-            print('GitHub sync: token file unreadable',flush=True)
-            return
-    if not token: return
-    def worker():
-        while not stop.is_set():
-            try:
-                if sync_once(store,token,tz): print('GitHub sync: updated',flush=True)
-            except Exception as exc:
-                print('GitHub sync: '+type(exc).__name__,flush=True)
-            stop.wait(300)
-    threading.Thread(target=worker,daemon=True,name='github-sync').start()
+        except FileNotFoundError: pass
+        except OSError: print('GitHub sync: token file unreadable',flush=True)
+    controller=SyncController(store,token,stop,tz)
+    if token:
+        threading.Thread(target=controller.run,daemon=True,name='github-sync').start()
+    return controller
