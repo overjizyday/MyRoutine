@@ -1,4 +1,4 @@
-"""Opt-in, outbound-only GitHub snapshot synchronization (standard library)."""
+"""Opt-in, GitHub snapshot and bounded command synchronization (standard library)."""
 import base64
 import json
 import os
@@ -14,6 +14,7 @@ def snapshot(store, tz, now=None):
     now = int(time.time()) if now is None else now
     today = datetime.fromtimestamp(now,tz).date()
     days = {}
+    descriptions = store.setting('github_sync_descriptions', False)
     for offset in range(-7,8):
         day = (today+timedelta(days=offset)).isoformat()
         rows = store.agenda(day,True)['items']
@@ -39,15 +40,17 @@ def snapshot(store, tz, now=None):
             elif row['start']<=now: status='in_progress'
             else: status='pending'
             item['status']=status
+            if descriptions and row.get('description'): item['description']=row['description']
             items.append(item)
         days[day]=items
-    return dict(schema_version=1,today=today.isoformat(),days=days)
+    return dict(schema_version=1,today=today.isoformat(),days=days,descriptions_enabled=descriptions,commands_enabled=store.setting('github_sync_commands',False))
 
-def request(token, method='GET', payload=None):
+def request(token, method='GET', payload=None, filename='schedule.json'):
+    if filename not in ('schedule.json','commands.json','results.json'): raise ValueError('invalid filename')
     headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','User-Agent':'MyRoutine-Sync'}
     data=None if payload is None else json.dumps(payload).encode()
     if data is not None: headers['Content-Type']='application/json'
-    with urlopen(Request(URL,data=data,headers=headers,method=method),timeout=20) as response:
+    with urlopen(Request(URL.rsplit('/',1)[0]+'/'+filename,data=data,headers=headers,method=method),timeout=20) as response:
         return json.load(response)
 
 def sync_once(store,token,tz):
@@ -66,6 +69,36 @@ def sync_once(store,token,tz):
     if sha: body['sha']=sha
     request(token,'PUT',body)
     return True
+
+def read_document(token, filename):
+    try:
+        remote=request(token,filename=filename)
+    except HTTPError as exc:
+        if exc.code==404: return None,None
+        raise
+    return json.loads(base64.b64decode(remote['content'])),remote['sha']
+
+
+def process_commands(store,token,tz):
+    if __package__:
+        from . import github_commands
+    else:
+        import github_commands
+    document,_=read_document(token,'commands.json')
+    if document is None: return
+    if not isinstance(document,dict) or document.get('schema_version')!=1 or not isinstance(document.get('commands'),list) or len(document['commands'])>100:
+        raise ValueError('Invalid command document')
+    for command in document['commands']:
+        github_commands.apply(store,command,tz)
+    with store.db() as db:
+        results=[json.loads(row['result']) for row in db.execute('SELECT result FROM github_commands ORDER BY seq DESC LIMIT 200')]
+    payload={'schema_version':1,'results':list(reversed(results))}
+    previous,sha=read_document(token,'results.json')
+    if previous==payload: return
+    body={'message':'Record routine command results','content':base64.b64encode(json.dumps(payload,ensure_ascii=False,indent=2).encode()).decode()}
+    if sha: body['sha']=sha
+    request(token,'PUT',body,filename='results.json')
+
 
 def interval_value(value):
     if type(value) is not int or not 1 <= value <= 60:
@@ -92,7 +125,7 @@ class SyncController:
             return dict(enabled=bool(self.token), interval_minutes=self.minutes,
                         queued=self.pending, running=self.running,
                         last_checked=self.last_checked, last_uploaded=self.last_uploaded,
-                        result=self.result)
+                        result=self.result, descriptions_enabled=self.store.setting('github_sync_descriptions',False), commands_enabled=self.store.setting('github_sync_commands',False))
 
     def trigger(self):
         with self.condition:
@@ -102,11 +135,17 @@ class SyncController:
             self.condition.notify()
             return self.status()
 
-    def configure(self, minutes):
+    def configure(self, minutes=None, descriptions=None, commands=None):
+        if descriptions is not None and type(descriptions) is not bool: raise ValueError('설명 동기화 설정 확인')
+        if commands is not None and type(commands) is not bool: raise ValueError('일정 변경 설정 확인')
+        if minutes is None: minutes=self.minutes
         minutes = interval_value(minutes)
         with self.condition:
             self.store.put_setting('github_sync_minutes', minutes)
             self.minutes = minutes
+            if descriptions is not None: self.store.put_setting('github_sync_descriptions',descriptions)
+            if commands is not None: self.store.put_setting('github_sync_commands',commands)
+            if descriptions is not None or commands is not None: self.pending=bool(self.token)
             self.next_due = time.monotonic() + minutes * 60
             self.condition.notify()
             return self.status()
@@ -122,6 +161,9 @@ class SyncController:
                 self.pending, self.running = False, True
             result = 'error'
             try:
+                if self.store.setting('github_sync_commands',False):
+                    try: process_commands(self.store,self.token,self.tz)
+                    except Exception as exc: print('GitHub commands: '+type(exc).__name__,flush=True)
                 changed = sync_once(self.store,self.token,self.tz)
                 result = 'updated' if changed else 'unchanged'
                 if changed: print('GitHub sync: updated',flush=True)

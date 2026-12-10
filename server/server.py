@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.15'
+VERSION = '0.13.16'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -55,6 +55,7 @@ class Store:
                 day TEXT PRIMARY KEY, items TEXT NOT NULL, confirmed INTEGER NOT NULL,
                 updated INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS routine_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS github_commands(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS occurrence_completions(
                 key TEXT PRIMARY KEY, day TEXT NOT NULL, snapshot TEXT NOT NULL,
                 completed_at INTEGER NOT NULL, requires_photo INTEGER NOT NULL,
@@ -903,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path in ('/api/github-sync/run','/api/github-sync/settings'):
                     controller=self.server.github_sync
                     if controller is None: raise ValueError('GitHub 동기화 미설정')
-                    return self.respond(200,controller.trigger() if path.endswith('/run') else controller.configure(data.get('interval_minutes')))
+                    return self.respond(200,controller.trigger() if path.endswith('/run') else controller.configure(data.get('interval_minutes'),data.get('descriptions_enabled'),data.get('commands_enabled')))
                 if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))
                 if path=='/api/ledger/read': return self.respond(200,ledger.read(s,data.get('period')))
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))
