@@ -98,6 +98,7 @@ final class ScheduleWake {
     }
     static void refresh(Context context){
         Context c=context.getApplicationContext();
+        SleepSync.refresh(c);
         if(!enabled(c)||!fetching.compareAndSet(false,true))return;
         SharedPreferences p=WakeAlarm.prefs(c),cfg=c.getSharedPreferences("config",Context.MODE_PRIVATE);
         String base=cfg.getString("address",""),token=cfg.getString("token",""),id=DeadlineCache.identity(c);

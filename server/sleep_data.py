@@ -2,6 +2,7 @@
 import csv, io, math, hashlib, time
 
 def init(db):
+    db.execute("CREATE TABLE IF NOT EXISTS sleep_deleted(id TEXT PRIMARY KEY)")
     db.execute("CREATE TABLE IF NOT EXISTS sleep_sessions(id TEXT PRIMARY KEY, due INTEGER NOT NULL, csv TEXT NOT NULL, digest TEXT NOT NULL, saved INTEGER NOT NULL, mood INTEGER)")
 
 def upload(store, data):
@@ -23,8 +24,11 @@ def upload(store, data):
     sid=str(due)
     with store.db() as db:
         init(db)
+        if db.execute('SELECT 1 FROM sleep_deleted WHERE id=?',(sid,)).fetchone(): return {'ok':True,'id':sid,'digest':digest,'deleted':True}
         old=db.execute('SELECT csv,digest FROM sleep_sessions WHERE id=?',(sid,)).fetchone()
-        if old and old['digest']!=digest and not raw.startswith(old['csv']): raise ValueError('conflicting session')
+        if old and old['digest']!=digest and not raw.startswith(old['csv']):
+            if old['csv'].startswith(raw): return {'ok':True,'id':sid,'digest':digest}
+            raise ValueError('conflicting session')
         db.execute('INSERT INTO sleep_sessions(id,due,csv,digest,saved) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET csv=excluded.csv,digest=excluded.digest,saved=excluded.saved',(sid,due,raw,digest,int(time.time())))
     return {'ok':True,'id':sid,'digest':digest}
 
@@ -32,8 +36,11 @@ def summarize(row,detail=False):
     rows=list(csv.reader(io.StringIO(row['csv'])))[2:]
     minutes=[r for r in rows if r[1]=='minute']
     hrs=[float(r[6]) for r in minutes if math.isfinite(float(r[6]))]
-    counts={k:sum(r[2]==k for r in minutes) for k in ('light','deep','uncertain','unknown')}
+    counts={k:sum(r[2]==k for r in minutes) for k in ('light','deep','uncertain','unknown','pre_sleep','awake')}
     out=dict(id=row['id'],due=row['due'],measured_minutes=len(minutes),counts=counts,mean_bpm=round(sum(hrs)/len(hrs),1) if hrs else None,min_bpm=min(hrs) if hrs else None,max_bpm=max(hrs) if hrs else None,mood=row['mood'],first_at=int(rows[0][0]) if rows else None,wake_at=next((int(r[0]) for r in rows if r[1]=='wake'),None))
+    out['estimated_sleep_minutes']=counts['light']+counts['deep']
+    out['onset_at']=next((int(r[9].split()[-1]) for r in rows if r[1]=='onset' and r[9].split()[-1].isdigit()),None)
+    out['algorithm_version']='3' if any('v3' in r[9] for r in rows) else 'legacy'
     if detail: out['rows']=[dict(at=int(r[0]),kind=r[1],stage=r[2],motion=int(r[3]),moving=int(r[4]),heart=int(r[5]),bpm=float(r[6]) if math.isfinite(float(r[6])) else None,reason=r[9]) for r in rows]
     return out
 
@@ -60,5 +67,6 @@ def mood(store,data):
 def delete(store,data):
     with store.db() as db:
         init(db)
+        db.execute('INSERT OR IGNORE INTO sleep_deleted VALUES(?)',(str(data.get('id')),))
         db.execute('DELETE FROM sleep_sessions WHERE id=?',(str(data.get('id')),))
     return {'ok':True}

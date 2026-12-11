@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Locale;
 
-/** Single private file. New measurement replaces the previous occurrence; no history or upload. */
+/** Latest local snapshot; pending copies survive until server acknowledgement. */
 final class SleepLog {
     static final String NAME="last_sleep.csv";
     static final class Entry {
@@ -49,5 +49,5 @@ final class SleepLog {
         Snapshot s=read(c);if(s.due!=due||s.rows.size()>=1500)return;s.rows.add(e);write(c,s);
     }
     static void event(Context c,long due,String kind,String reason){add(c,due,new Entry(System.currentTimeMillis(),kind,"unknown",0,0,0,Double.NaN,Double.NaN,0,reason));}
-    static String stage(String s){switch(s){case "light":return "얕은 잠 추정";case "deep":return "깊은 잠 추정";case "uncertain":return "판정 불확실";default:return "자료 부족";}}
+    static String stage(String s){switch(s){case "pre_sleep":return "입면 대기";case "awake":return "각성 후보";case "light":return "얕은 잠 추정";case "deep":return "깊은 잠 추정";case "uncertain":return "판정 불확실";default:return "자료 부족";}}
 }

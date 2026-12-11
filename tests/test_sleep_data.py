@@ -15,3 +15,5 @@ class SleepDataTest(unittest.TestCase):
             self.assertEqual(sleep_data.history(s)['items'][0]['mood'],4)
             sleep_data.delete(s,{'id':x['id']})
             self.assertEqual(sleep_data.history(s)['items'],[])
+            self.assertTrue(sleep_data.upload(s,{'csv':csv})['deleted'])
+            self.assertEqual(sleep_data.history(s)['items'],[])

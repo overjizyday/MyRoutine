@@ -8,6 +8,7 @@ import java.util.Arrays;
 public class WatchLinkService extends WearableListenerService {
     static final String PATH="/myroutine/sleep-ends-v2", RING="/myroutine/wake-rang-v1";
     static void apply(Context context,DataItem item){
+        if(item.getUri().getPath()!=null&&item.getUri().getPath().startsWith("/myroutine/sleep-ack/")){SleepTransfer.acknowledge(context,item);return;}
         if(RING.equals(item.getUri().getPath())){
             DataMap ring=DataMapItem.fromDataItem(item).getDataMap();long due=ring.getLong("due",0),actual=ring.getLong("ring_at",0);
             Context c=context.getApplicationContext();new Handler(Looper.getMainLooper()).post(()->{WatchAlarms.afterWake(c,due,actual);SleepLog.Snapshot log=SleepLog.read(c);if(log.due==due&&actual>0&&System.currentTimeMillis()-actual<120000){boolean seen=false;for(SleepLog.Entry e:log.rows)if("phone".equals(e.kind))seen=true;if(!seen)SleepLog.event(c,due,"phone","휴대폰 음악 재생 시작 · "+WatchAlarms.format(actual));}});return;

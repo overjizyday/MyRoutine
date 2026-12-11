@@ -33,7 +33,10 @@ public class SleepSync extends WearableListenerService {
         for(File f:files)try{
             String csv=new String(java.nio.file.Files.readAllBytes(f.toPath()),java.nio.charset.StandardCharsets.UTF_8);
             JSONObject r=Api.request(c,base,token,"/api/sleep/upload",new JSONObject().put("csv",csv));
-            if(r.optBoolean("ok"))f.delete();
+            if(r.optBoolean("ok")&&!r.optString("digest").isEmpty()){
+                PutDataMapRequest ack=PutDataMapRequest.create("/myroutine/sleep-ack/"+f.getName().replace(".csv",""));ack.getDataMap().putString("digest",r.optString("digest"));
+                Wearable.getDataClient(c).putDataItem(ack.asPutDataRequest().setUrgent()).addOnSuccessListener(item->{});f.delete();
+            }
         }catch(Exception ignored){}
     }
     @Override public void onDataChanged(DataEventBuffer events){for(DataEvent e:events)if(e.getType()==DataEvent.TYPE_CHANGED)accept(this,e.getDataItem());}
