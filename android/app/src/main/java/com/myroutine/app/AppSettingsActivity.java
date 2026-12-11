@@ -21,9 +21,9 @@ public class AppSettingsActivity extends Activity {
     private LinearLayout permissions;
     private final ArrayList<Row> rows=new ArrayList<>();
     private boolean startAfterNotifications;
-    private TextView syncState; private CheckBox syncDescriptions,syncCommands; private Spinner syncSet; private EditText syncInterval; private Button syncSave,syncNow; private boolean syncBusy; private final ArrayList<String> syncIds=new ArrayList<>();
+    private TextView syncState; private CheckBox syncDescriptions,syncCommands; private Spinner syncSet; private EditText syncInterval; private Button syncSave,syncNow; private boolean syncBusy,syncLoaded,syncActive,syncEnabled; private long syncNextPoll; private String syncIdentity=""; private final ArrayList<String> syncIds=new ArrayList<>();
     private final Handler main=new Handler(Looper.getMainLooper());
-    private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,1500);}};
+    private final Runnable refresh=new Runnable(){public void run(){render();if(!syncBusy&&SystemClock.elapsedRealtime()>=syncNextPoll)syncRequest("/api/github-sync",null,false);main.postDelayed(this,1500);}};
     private static final int NOTIFY=101, LOCATION=102, CAMERA=103;
     private static final class Row{
         final TextView state;final BooleanSupplier allowed,supported;final Runnable action;
@@ -88,27 +88,37 @@ public class AppSettingsActivity extends Activity {
             new AlertDialog.Builder(this).setMessage("선택한 권한과 일정 세트를 서버에 저장할까요? 공유 내용은 비공개 GitHub 기록에 남을 수 있습니다.").setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->syncRequest("/api/github-sync/settings",data)).show();
         }catch(Exception e){toast("간격 및 일정 세트를 확인하세요.");}
     }
-    private void syncRequest(String path,org.json.JSONObject data){
+    private void syncRequest(String path,org.json.JSONObject data){syncRequest(path,data,true);}
+    private void syncRequest(String path,org.json.JSONObject data,boolean reloadFields){
         if(syncBusy)return;
         String base=prefs.getString("address",""),key=prefs.getString("token","");
-        if(base.isEmpty()||key.isEmpty()){syncState.setText("서버 연결 필요");return;}
+        String identity=base+"\n"+key;
+        if(!identity.equals(syncIdentity)){syncIdentity=identity;syncLoaded=false;syncEnabled=false;syncActive=false;syncIds.clear();}
+        syncNextPoll=SystemClock.elapsedRealtime()+5000;
+        if(base.isEmpty()||key.isEmpty()){syncState.setText("서버 연결 필요");syncSave.setEnabled(false);syncNow.setEnabled(false);return;}
         syncBusy=true;syncSave.setEnabled(false);syncNow.setEnabled(false);
-        syncState.setText("요청 중…");
+        if(data!=null||!syncLoaded)syncState.setText("요청 중…");
         new Thread(()->{
             org.json.JSONObject result=null;try{result=Api.request(this,base,key,path,data);}catch(Exception ignored){}
             org.json.JSONObject s=result;
             runOnUiThread(()->{
                 syncBusy=false;if(isDestroyed()||isFinishing())return;
                 if(!base.equals(prefs.getString("address",""))||!key.equals(prefs.getString("token","")))return;
-                if(s==null){syncState.setText("조회 또는 저장 실패 · 서버 버전 확인");return;}
+                if(s==null){syncState.setText("조회 또는 저장 실패 · 다시 확인 중");syncSave.setEnabled(syncLoaded);return;}
+                if(!syncLoaded||reloadFields&&(!path.endsWith("/run"))){
                 syncDescriptions.setChecked(s.optBoolean("descriptions_enabled"));syncCommands.setChecked(s.optBoolean("commands_enabled"));syncInterval.setText(String.valueOf(s.optInt("interval_minutes",5)));
                 ArrayList<String> labels=new ArrayList<>();syncIds.clear();syncIds.add("");labels.add("선택 안 함");org.json.JSONArray sets=s.optJSONArray("available_sets");
                 if(sets!=null)for(int i=0;i<sets.length();i++){org.json.JSONObject item=sets.optJSONObject(i);if(item!=null){syncIds.add(item.optString("id"));labels.add(item.optString("name")+(item.optBoolean("enabled")?" (활성)":""));}}
                 ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);syncSet.setAdapter(adapter);syncSet.setSelection(Math.max(0,syncIds.indexOf(s.optString("selected_set"))));
-                boolean enabled=s.optBoolean("enabled");syncState.setText(!enabled?"GitHub 토큰 미설정":s.optBoolean("running")||s.optBoolean("queued")?"동기화 중 / 대기 중":"상태: "+s.optString("result"));syncSave.setEnabled(true);syncNow.setEnabled(enabled);
+                }
+                syncLoaded=true;syncEnabled=s.optBoolean("enabled");syncActive=s.optBoolean("running")||s.optBoolean("queued");
+                String result=s.optString("result");String label="updated".equals(result)?"업로드 완료":"unchanged".equals(result)?"변경 사항 없음":"error".equals(result)?"동기화 오류":"확인 전";
+                syncState.setText((!syncEnabled?"GitHub 토큰 미설정":s.optBoolean("running")?"동기화 중":s.optBoolean("queued")?"동기화 대기 중":label)+"\n마지막 확인 "+syncTime(s,"last_checked")+"\n마지막 업로드 "+syncTime(s,"last_uploaded"));
+                syncSave.setEnabled(true);syncNow.setEnabled(syncEnabled&&!syncActive);syncNextPoll=SystemClock.elapsedRealtime()+(syncActive?2000:15000);
             });
         },"github-settings").start();
     }
+    private String syncTime(org.json.JSONObject data,String name){String value=data.optString(name,"");if(value.isEmpty()||"null".equals(value))return "—";try{return java.time.OffsetDateTime.parse(value).atZoneSameInstant(java.time.ZoneId.of("Asia/Seoul")).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"));}catch(Exception e){return value;}}
     private EditText field(LinearLayout root,String title,String hint,String value,int type){
         RoutineUi.label(root,title,15);EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(type);e.setHint(hint);e.setText(value);RoutineUi.field(e);RoutineUi.append(root,e,3,8);return e;
     }
@@ -157,7 +167,7 @@ public class AppSettingsActivity extends Activity {
         for(Row r:rows){boolean supported=r.supported.getAsBoolean(),allowed=supported&&r.allowed.getAsBoolean();if(supported){total++;if(allowed)ok++;}r.state.setText(!supported?"지원 안 함":allowed?"허용":"미허용");r.state.setTextColor(!supported?RoutineUi.MUTED:allowed?RoutineUi.ACCENT:0xffa34a28);}
         summary.setText(ok+" / "+total+" 권한 허용");
     }
-    @Override protected void onResume(){super.onResume();if(startAfterNotifications&&WakeAlarm.notifications(this))launch();main.removeCallbacks(refresh);main.post(refresh);syncRequest("/api/github-sync",null);}
+    @Override protected void onResume(){super.onResume();if(startAfterNotifications&&WakeAlarm.notifications(this))launch();main.removeCallbacks(refresh);syncNextPoll=0;main.post(refresh);}
     @Override protected void onPause(){main.removeCallbacks(refresh);super.onPause();}
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] results){super.onRequestPermissionsResult(request,names,results);if(request==NOTIFY&&startAfterNotifications){if(WakeAlarm.notifications(this))launch();else startAfterNotifications=false;}render();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("start_after_notifications",startAfterNotifications);}
