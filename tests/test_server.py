@@ -197,6 +197,21 @@ class HTTPTests(unittest.TestCase):
         self.assertIn('<title>MyRoutine v'+VERSION+'</title>',html)
         self.assertIn('<small>v'+VERSION+'</small>',html)
         self.assertNotIn('__MYROUTINE_VERSION__',html)
+    def test_web_settings_page(self):
+        from server.server import VERSION
+        with urllib.request.urlopen(self.base+'/settings') as response:
+            self.assertEqual(response.status,200)
+            self.assertEqual(response.headers['Cache-Control'],'no-store')
+            html=response.read().decode()
+        self.assertIn('설정 · MyRoutine v'+VERSION,html)
+        self.assertIn('id="githubSync"',html)
+        self.assertIn('id="authForm"',html)
+        with urllib.request.urlopen(self.base+'/') as response:home=response.read().decode()
+        self.assertIn('href="/settings"',home)
+        self.assertIn('id="drawerBackdrop"',home)
+        self.assertNotIn('id="githubSync"',home)
+        self.assertNotIn('id="close"',home)
+        self.assertEqual(self.call('/api/github-sync',auth=False)[0],401)
     def test_auth(self): self.assertEqual(self.call('/api/status',auth=False)[0],401);self.assertEqual(self.call('/api/health')[0],200)
     def test_reset_main_http_requires_auth_and_confirmation(self):
         payload={'branch':'main','confirm':'Main 초기화'}

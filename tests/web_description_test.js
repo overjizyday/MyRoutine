@@ -4,7 +4,7 @@ function env(path){
  function make(tag){return {tag,children:[],style:{},hidden:false,textContent:'',value:'',className:'',dataset:{},append(...v){this.children.push(...v)},replaceChildren(...v){this.children=v},setAttribute(){},showModal(){dialogs.push(this)},close(){this.onclose?.()},remove(){},after(){}}}
  const get=id=>{if(!nodes.has(id))nodes.set(id,make(id));return nodes.get(id)};
  const storage={getItem(){return ''},setItem(){}};
- const context=vm.createContext({document:{createElement:make,getElementById:get,body:make('body'),addEventListener(){},removeEventListener(){},execCommand(){return true}},localStorage:storage,sessionStorage:storage,location:{search:''},URLSearchParams,Date,console,setInterval(){},setTimeout(){},navigator:{},window:{isSecureContext:false}});
+ const context=vm.createContext({document:{createElement:make,getElementById:get,body:make('body'),addEventListener(){},removeEventListener(){},execCommand(){return true}},localStorage:storage,sessionStorage:storage,location:{search:''},URLSearchParams,Date,console,setInterval(){},setTimeout(){},navigator:{},window:{isSecureContext:false,addEventListener(){}}});
  let code=fs.readFileSync(path,'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
  // Execute definitions and event bindings, but not initial network load.
  if(path.endsWith('calendar.html'))code=code.replace(/;list\(\);\s*$/,';');
@@ -14,6 +14,10 @@ function env(path){
 function find(n,text){if(n.textContent===text)return n;for(const c of n.children||[]){const r=find(c,text);if(r)return r}}
 (async()=>{
  const a=env('server/index.html');
+ a.get('drawer').hidden=true;a.get('drawerBackdrop').hidden=true;
+ a.get('menu').onclick();assert.equal(a.get('drawer').hidden,false);assert.equal(a.get('drawerBackdrop').hidden,false);
+ a.get('drawerBackdrop').onclick();assert.equal(a.get('drawer').hidden,true);assert.equal(a.get('drawerBackdrop').hidden,true);
+ a.get('menu').onclick();a.get('menu').onclick();assert.equal(a.get('drawer').hidden,true);
  const raw=' # 공부\n\n'+String.fromCharCode(92)+'frac{a}{b}\n  ',now=Math.floor(Date.now()/1000);
  a.context.sample={id:'block1',source:'block',title:'전공 공부',theme:'공부',start:now-60,end:now+600,description:raw};
  vm.runInContext('items=[sample];render()',a.context);
