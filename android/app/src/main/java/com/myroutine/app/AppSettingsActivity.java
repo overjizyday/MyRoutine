@@ -112,7 +112,7 @@ public class AppSettingsActivity extends Activity {
                 ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);syncSet.setAdapter(adapter);syncSet.setSelection(Math.max(0,syncIds.indexOf(s.optString("selected_set"))));
                 }
                 syncLoaded=true;syncEnabled=s.optBoolean("enabled");syncActive=s.optBoolean("running")||s.optBoolean("queued");
-                String result=s.optString("result");String label="updated".equals(result)?"업로드 완료":"unchanged".equals(result)?"변경 사항 없음":"error".equals(result)?"동기화 오류":"확인 전";
+                String syncResult=s.optString("result");String label="updated".equals(syncResult)?"업로드 완료":"unchanged".equals(syncResult)?"변경 사항 없음":"error".equals(syncResult)?"동기화 오류":"확인 전";
                 syncState.setText((!syncEnabled?"GitHub 토큰 미설정":s.optBoolean("running")?"동기화 중":s.optBoolean("queued")?"동기화 대기 중":label)+"\n마지막 확인 "+syncTime(s,"last_checked")+"\n마지막 업로드 "+syncTime(s,"last_uploaded"));
                 syncSave.setEnabled(true);syncNow.setEnabled(syncEnabled&&!syncActive);syncNextPoll=SystemClock.elapsedRealtime()+(syncActive?2000:15000);
             });
