@@ -1,0 +1,29 @@
+package com.myroutine.app;
+import android.app.*;
+import android.os.Bundle;
+import android.graphics.*;
+import android.view.View;
+import android.widget.*;
+import org.json.*;
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.concurrent.*;
+public class SleepActivity extends Activity {
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private LinearLayout root;private TextView status;
+    @Override public void onCreate(Bundle b){super.onCreate(b);ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,24,24,24);scroll.addView(root);setContentView(scroll);history();}
+    private void label(String s){TextView t=new TextView(this);t.setText(s);t.setPadding(0,8,0,8);root.addView(t);}
+    private void button(String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->r.run());root.addView(b);}
+    private String time(long ms){return ms<=0?"—":DateFormat.getDateTimeInstance().format(new Date(ms));}
+    private interface Result{void show(JSONObject r);}
+    private void request(String path,JSONObject data,Result result){worker.execute(()->{try{android.content.SharedPreferences p=getSharedPreferences("config",0);JSONObject r=Api.request(this,p.getString("address",""),p.getString("token",""),path,data);runOnUiThread(()->{if(!isDestroyed())result.show(r);});}catch(Exception e){runOnUiThread(()->{if(!isDestroyed())label("서버 연결 실패 · 다시 확인하세요");});}});}
+    private JSONObject id(String id){JSONObject j=new JSONObject();try{j.put("id",id);}catch(JSONException ignored){}return j;}
+    private void history(){root.removeAllViews();label("수면 분석 · 실험적 센서 추정");button("동기화 / 새로고침",()->{SleepSync.refresh(this);history();});button("닫기",this::finish);request("/api/sleep/history",null,r->{JSONArray items=r.optJSONArray("items");if(items==null||items.length()==0){label("저장된 수면 기록 없음");return;}for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x!=null)button(time(x.optLong("due"))+" · 측정 "+x.optInt("measured_minutes")+"분",()->detail(x.optString("id")));}});}
+    private void detail(String id){root.removeAllViews();button("기록 목록",this::history);request("/api/sleep/detail",id(id),r->{label("목표 "+time(r.optLong("due"))+"\n알람 "+time(r.optLong("wake_at"))+"\n측정 "+r.optInt("measured_minutes")+"분 (실제 수면 시간 아님)\n평균 심박 "+r.optString("mean_bpm","—")+" BPM");label("수면 추정 분포 "+r.optString("counts")+"\n파랑: 낮은 활동 / 초록: 기상 후보 / 회색: 불확실");JSONArray rows=r.optJSONArray("rows");if(rows!=null){root.addView(new Graph(rows),new LinearLayout.LayoutParams(-1,240));label("심박 그래프 · 붉은 선 / 움직임 · 회색 막대");root.addView(new Graph(rows,true),new LinearLayout.LayoutParams(-1,240));}label("기상 만족도 1~5");for(int i=1;i<=5;i++){final int mood=i;button(""+i,()->{JSONObject d=id(id);try{d.put("mood",mood);}catch(JSONException ignored){}request("/api/sleep/mood",d,x->detail(id));});}label("저장된 만족도: "+r.optString("mood","—"));button("서버 기록 삭제",()->new AlertDialog.Builder(this).setMessage("서버 기록을 삭제할까요? 워치 보관본은 별도입니다.").setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->request("/api/sleep/delete",id(id),x->history())).show());});}
+    private class Graph extends View{
+        final JSONArray rows;final boolean heart;final Paint p=new Paint(3);
+        Graph(JSONArray rows){this(rows,false);}Graph(JSONArray rows,boolean heart){super(SleepActivity.this);this.rows=rows;this.heart=heart;}
+        @Override protected void onDraw(Canvas c){super.onDraw(c);int n=0;for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r!=null&&"minute".equals(r.optString("kind")))n++;}if(n==0)return;float step=(float)getWidth()/n;int k=0;float prev=-1;for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null||!"minute".equals(r.optString("kind")))continue;float x=k*step;String s=r.optString("stage");if(!heart){p.setColor("light".equals(s)?0xff22aa66:"deep".equals(s)?0xff4488dd:0xff999999);c.drawRect(x,0,x+step,getHeight(),p);}else{double bpm=r.optDouble("bpm");float motion=(float)r.optInt("moving")/Math.max(1,r.optInt("motion"));p.setColor(0xff999999);c.drawRect(x,getHeight()*(1-motion),x+step,getHeight(),p);float y=(float)(getHeight()*(150-bpm)/115);p.setColor(0xffdd4444);p.setStrokeWidth(3);if(Double.isFinite(bpm)&&prev>=0)c.drawLine(x-step,prev,x,y,p);prev=Double.isFinite(bpm)?y:-1;}k++;}}
+    }
+    @Override protected void onDestroy(){worker.shutdown();super.onDestroy();}
+}

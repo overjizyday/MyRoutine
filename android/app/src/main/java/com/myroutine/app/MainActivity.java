@@ -99,8 +99,8 @@ public class MainActivity extends Activity {
     private void openFocusHome(){if(!focusHomeAvailable()){Toast.makeText(this,"현재 활성화된 집중 화면이 없습니다.",Toast.LENGTH_SHORT).show();render();return;}try{startService(new Intent(this,ReminderService.class).setAction(ReminderService.SHOW_FOCUS_HOME));}catch(RuntimeException e){Toast.makeText(this,"집중 화면을 열지 못했습니다. 수신 서비스를 확인하세요.",Toast.LENGTH_SHORT).show();}}
     private void choose(LocalDate d){selected=d;items=new JSONArray();renderAgenda();render();loadAgenda();}
     private void drawer(){
-        String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","통학 교통정보","가계부","설정"};
-        Class<?>[] pages={null,TimetableActivity.class,PlanActivity.class,BlockActivity.class,ThemeActivity.class,FocusActivity.class,WakeActivity.class,ScheduleActivity.class,CommuteActivity.class,LedgerActivity.class,AppSettingsActivity.class};
+        String[] labels={"오늘의 일정","대학 시간표","하루 계획","일정 관리","테마 관리","집중 모드","기상 알람","기존 예약 알림","통학 교통정보","가계부","수면 분석","설정"};
+        Class<?>[] pages={null,TimetableActivity.class,PlanActivity.class,BlockActivity.class,ThemeActivity.class,FocusActivity.class,WakeActivity.class,ScheduleActivity.class,CommuteActivity.class,LedgerActivity.class,SleepActivity.class,AppSettingsActivity.class};
         Dialog drawer=new Dialog(this);ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);int pad=RoutineUi.dp(this,16);panel.setPadding(pad,pad,pad,pad);panel.setBackgroundColor(RoutineUi.BG);
         RoutineUi.label(panel,"MyRoutine",27);try{RoutineUi.label(panel,"v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName,14);}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}RoutineUi.label(panel,prefs.getString("token","").isEmpty()?"서버 미인증":"서버 설정 저장됨 · "+prefs.getString("status",""),13);RoutineUi.label(panel,SettingsSync.status(),13);
         RoutineUi.button(panel,"닫기").setOnClickListener(v->drawer.dismiss());

@@ -114,13 +114,13 @@ final class ScheduleWake {
                 JSONArray items=out.optJSONArray("items");
                 if(items==null||server<=0||Math.abs(now-server)>120000){p.edit().putString("linked_status","서버 시간/응답 확인 필요 · 기존 예약 유지").apply();return;}
                 long previous=p.getLong("linked_next",0),next=0,played=p.getLong("linked_played",0);
-                boolean pending=false;java.util.TreeSet<Long> watchEnds=new java.util.TreeSet<>();
+                boolean pending=false;java.util.TreeSet<Long> watchEnds=new java.util.TreeSet<>();java.util.TreeMap<Long,Long> watchStarts=new java.util.TreeMap<>();
                 for(int i=0;i<items.length();i++){
                     JSONObject x=items.optJSONObject(i);if(x==null)continue;
                     long end=x.optLong("end",0),start=x.optLong("start",0);
                     if(start<0||end<=start||end>server/1000+8*86400)continue;
                     long due=end*1000;
-                    if(due>=now-GRACE)watchEnds.add(due);
+                    if(due>=now-GRACE){watchEnds.add(due);watchStarts.put(due,start*1000);}
                     if(SmartWakeGate.played(due,played))continue;
                     if(due==previous&&now>=due&&now-due<=GRACE&&sameIdentity(c))pending=true;
                     if(due>now&&(next==0||due<next))next=due;
@@ -128,7 +128,7 @@ final class ScheduleWake {
                 // A poll at the exact ringing boundary must not cancel the queued broadcast.
                 long chosen=pending?previous:next;
                 if(!p.edit().putLong("linked_cached",chosen).putLong("linked_sync",now).putString("linked_identity",id).commit())return;
-                WatchLink.publish(c,watchEnds.stream().mapToLong(Long::longValue).toArray());
+                WatchLink.publish(c,watchEnds.stream().mapToLong(Long::longValue).toArray(),watchEnds.stream().mapToLong(x->watchStarts.get(x)).toArray());
                 if(pending)return;
                 if(next==0){cancel(c);p.edit().putString("linked_status","향후 7일에 수면 일정 없음").apply();}
                 else schedule(c,next,false);

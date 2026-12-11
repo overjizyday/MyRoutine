@@ -10,9 +10,10 @@ final class WatchLink {
         request.getDataMap().putLong("due",due);request.getDataMap().putLong("ring_at",actual);
         Wearable.getDataClient(c.getApplicationContext()).putDataItem(request.asPutDataRequest().setUrgent());
     }
-    static void publish(Context c,long[] ends){
+    static void publish(Context c,long[] ends){publish(c,ends,new long[0]);}
+    static void publish(Context c,long[] ends,long[] starts){
         PutDataMapRequest request=PutDataMapRequest.create(PATH);
-        request.getDataMap().putLongArray("ends",ends);
+        request.getDataMap().putLongArray("ends",ends);request.getDataMap().putLongArray("starts",starts);
         request.getDataMap().putLong("synced_at",System.currentTimeMillis());
         Wearable.getDataClient(c.getApplicationContext()).putDataItem(request.asPutDataRequest().setUrgent())
             .addOnSuccessListener(item->WakeAlarm.prefs(c).edit().putString("watch_sync_status","수면 일정 전송 대기열 저장 완료").apply())

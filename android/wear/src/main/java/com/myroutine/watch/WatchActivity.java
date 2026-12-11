@@ -26,7 +26,7 @@ public class WatchActivity extends Activity {
         smart.setOnCheckedChangeListener((v,on)->{p.edit().putBoolean("smart",on).apply();if(on)notificationPermission();WatchAlarms.wakeSchedule(this);render();});
         button(root,"수면 일정 동기화",()->{WatchLinkService.refresh(this);toast("휴대폰의 최신 수면 일정 확인");});
         label(root,"휴대폰 수면 일정 종료 시각 기준 · 고정 기상 시간 없음",12);
-        label(root,"목표 60분 전 측정 · 마지막 30분만 조기 기상. 워치 진동과 휴대폰 음악 연동. 연결 실패 시 정시 알람 유지.",12);
+        label(root,"수면 일정 시작부터 측정 · 마지막 30분만 조기 기상. 워치 진동과 휴대폰 음악 연동. 연결 실패 시 정시 알람 유지.",12);
         button(root,"마지막 수면 그래프 / 로그",()->startActivity(new Intent(this,SleepReportActivity.class)));
         button(root,"권한 설정",()->new AlertDialog.Builder(this).setTitle("권한").setItems(new String[]{"정확한 알람","알림","심박 센서","백그라운드 심박"},(d,w)->{
             if(w==0){if(Build.VERSION.SDK_INT>=31&&!WatchAlarms.exact(this))try{startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));}catch(RuntimeException e){toast("알람 권한 설정 확인");}}
@@ -44,7 +44,7 @@ public class WatchActivity extends Activity {
     private void render(){
         state.setText("다음 충전 확인: "+(p.getLong("next_battery",0)>0?WatchAlarms.format(p.getLong("next_battery",0)):p.getBoolean("battery",false)?"기상 알람 대기":"꺼짐")+"\n"+p.getString("battery_status","잔량 확인 대기")+"\n다음 기상: "+WatchAlarms.format(p.getLong("next_wake",0))+"\n"+p.getString("last_result","")+"\n"+p.getString("phone_wake_status","휴대폰 기상 연동 대기")+"\n"+p.getString("status","수면 일정 동기화 대기")+"\n동기화: "+WatchAlarms.format(p.getLong("sleep_synced_at",0))+"\n알람 "+(WatchAlarms.exact(this)?"허용":"미허용")+" · 알림 "+(WatchAlarms.notifications(this)?"허용":"미허용")+"\n심박 "+(WatchAlarms.sensors(this)?"백그라운드 허용":"권한 필요 · 정시 알람만"));
     }
-    @Override protected void onResume(){super.onResume();WatchLinkService.refresh(this);WatchAlarms.batterySchedule(this);WatchAlarms.wakeSchedule(this);handler.removeCallbacks(refresh);handler.post(refresh);}
+    @Override protected void onResume(){super.onResume();WatchLinkService.refresh(this);SleepTransfer.publish(this);WatchAlarms.batterySchedule(this);WatchAlarms.wakeSchedule(this);handler.removeCallbacks(refresh);handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
     @Override public void onRequestPermissionsResult(int r,String[] a,int[] g){super.onRequestPermissionsResult(r,a,g);WatchAlarms.cancelWake(this);WatchAlarms.wakeSchedule(this);render();}
 }

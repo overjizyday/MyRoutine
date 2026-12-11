@@ -14,7 +14,7 @@ public class WatchLinkService extends WearableListenerService {
         }
         if(!PATH.equals(item.getUri().getPath()))return;
         DataMap map=DataMapItem.fromDataItem(item).getDataMap();
-        long stamp=map.getLong("synced_at",0);long[] ends=map.getLongArray("ends");
+        long stamp=map.getLong("synced_at",0);long[] ends=map.getLongArray("ends"),starts=map.getLongArray("starts");
         if(stamp<=0||ends==null)return;
         Context c=context.getApplicationContext();
         long[] copy=Arrays.stream(ends).filter(x->x>0&&x<=stamp+8L*86400000).distinct().sorted().limit(512).toArray();
@@ -22,7 +22,8 @@ public class WatchLinkService extends WearableListenerService {
             SharedPreferences p=WatchAlarms.prefs(c);
             if(stamp<p.getLong("sleep_synced_at",0))return;
             StringBuilder text=new StringBuilder();for(long x:copy){if(text.length()>0)text.append(',');text.append(x);}
-            p.edit().putString("sleep_ends",text.toString()).putLong("sleep_synced_at",stamp).remove("phone_due").apply();
+            StringBuilder spans=new StringBuilder();if(starts!=null&&starts.length==ends.length)for(int i=0;i<ends.length;i++)if(starts[i]>0&&starts[i]<ends[i]&&ends[i]-starts[i]<=86400000L)spans.append(ends[i]).append(":").append(starts[i]).append(",");
+            p.edit().putString("sleep_starts",spans.toString()).putString("sleep_ends",text.toString()).putLong("sleep_synced_at",stamp).remove("phone_due").apply();
             WatchAlarms.wakeSchedule(c);
         });
     }

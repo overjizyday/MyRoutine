@@ -41,6 +41,10 @@
         <activity android:name=".PhotoCaptureActivity" android:exported="false" />
         <activity android:name=".PlanActivity" android:exported="false" />
         <activity android:name=".DeadlineActivity" android:exported="false" />
+        <activity android:name=".SleepActivity" android:exported="false"/>
+        <service android:name=".SleepSync" android:exported="true">
+            <intent-filter><action android:name="com.google.android.gms.wearable.DATA_CHANGED"/><data android:scheme="wear" android:host="*" android:pathPrefix="/myroutine/sleep-record/"/></intent-filter>
+        </service>
         <activity android:name=".WakeActivity" android:exported="false" />
         <activity android:name=".AppSettingsActivity" android:exported="false" />
         <receiver android:name=".WakeReceiver" android:exported="false">

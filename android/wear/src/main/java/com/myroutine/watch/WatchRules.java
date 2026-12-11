@@ -26,6 +26,7 @@ final class WatchRules {
     static boolean charge(int level,boolean charging){return level>=0&&level<=70&&!charging;}
     static boolean earlyWindow(long now,long due){return now>=due-WINDOW&&now<due;}
     static boolean measureWindow(long now,long due){return due>0&&now>=due-MEASURE_WINDOW&&now<due;}
+    static double robustBaseline(java.util.Collection<Double> values){if(values.size()<15)return Double.NaN;double[] sorted=values.stream().mapToDouble(Double::doubleValue).sorted().toArray();return sorted[sorted.length/3];}
     static String estimate(int motionSamples,int moving,int hrSamples,double hr,double baseline){
         if(motionSamples<60||hrSamples<2||!Double.isFinite(hr)||!Double.isFinite(baseline)||baseline<35||baseline>150)return "unknown";
         if(candidate(motionSamples,moving,hrSamples,hr,baseline))return "light";

@@ -11,25 +11,25 @@ public class SmartWakeService extends Service implements SensorEventListener {
     private SensorManager sensors;private PowerManager.WakeLock lock;
     private long due;
     private int samples,moving,hrCount,baselineCount,consecutive;
-    private double hrTotal,baselineTotal;
+    private double hrTotal,baselineTotal;private final java.util.ArrayDeque<Double> history=new java.util.ArrayDeque<>();private final java.util.ArrayDeque<Boolean> recent=new java.util.ArrayDeque<>();
     private float[] last;
     private boolean finished;
     private final Runnable evaluate=new Runnable(){public void run(){
         long now=System.currentTimeMillis();
-        if(!WatchRules.measureWindow(now,due)||due!=WatchAlarms.prefs(SmartWakeService.this).getLong("next_wake",0)){stopSelf();return;}
+        if(!WatchAlarms.measuring(SmartWakeService.this,now,due)||due!=WatchAlarms.prefs(SmartWakeService.this).getLong("next_wake",0)){stopSelf();return;}
         double mean=hrCount>0?hrTotal/hrCount:Double.NaN;
-        double baseline=baselineCount>=3?baselineTotal/baselineCount:Double.NaN;
+        double baseline=WatchRules.robustBaseline(history);
         String stage=WatchRules.estimate(samples,moving,hrCount,mean,baseline);
         String reason=WatchRules.reason(samples,moving,hrCount,mean,baseline);
         boolean allowed=WatchRules.earlyWindow(now,due);
-        if(baselineCount<3){if(hrCount>=2){baselineTotal+=mean;baselineCount++;}consecutive=0;}
-        else if(allowed)consecutive="light".equals(stage)?consecutive+1:0;
-        else consecutive=0;
-        if(!allowed)reason="측정 전용 30분 · "+reason;
-        else if("light".equals(stage))reason=consecutive>=2?"연속 2분 충족 · 기상 요청":"후보 1분 · 다음 판정 대기";
+        if(hrCount>=3&&samples>=60&&moving<=samples*.30&&Double.isFinite(mean)){history.addLast(mean);if(history.size()>180)history.removeFirst();}
+        if(allowed){recent.addLast("light".equals(stage));if(recent.size()>5)recent.removeFirst();consecutive=(int)recent.stream().filter(Boolean::booleanValue).count();}
+        else{recent.clear();consecutive=0;}
+        if(!allowed)reason="기상 허용 구간 전 · "+reason;
+        else if("light".equals(stage))reason=recent.size()==5&&consecutive>=4&&"light".equals(stage)?"최근 5분 후보 충족":"후보 누적 · 다음 판정 대기";
         SleepLog.add(SmartWakeService.this,due,new SleepLog.Entry(now,"minute",stage,samples,moving,hrCount,mean,baseline,consecutive,reason));
         samples=moving=hrCount=0;hrTotal=0;
-        if(consecutive>=2){finished=true;WatchAlarms.ring(SmartWakeService.this,due,true);stopSelf();return;}
+        if(recent.size()==5&&consecutive>=4&&"light".equals(stage)){finished=true;WatchAlarms.ring(SmartWakeService.this,due,true);stopSelf();return;}
         handler.postDelayed(this,60000);
     }};
     @Override public IBinder onBind(Intent i){return null;}
@@ -38,7 +38,7 @@ public class SmartWakeService extends Service implements SensorEventListener {
         long target=i.getLongExtra("due",0);
         if(due==target&&sensors!=null)return START_NOT_STICKY;
         if(due!=0){stopSelf();return START_NOT_STICKY;}
-        if(!WatchRules.measureWindow(System.currentTimeMillis(),target)||target!=WatchAlarms.prefs(this).getLong("next_wake",0)){stopSelf();return START_NOT_STICKY;}
+        if(!WatchAlarms.measuring(this,System.currentTimeMillis(),target)||target!=WatchAlarms.prefs(this).getLong("next_wake",0)){stopSelf();return START_NOT_STICKY;}
         due=target;SleepLog.begin(this,due,"수면 측정 시작 · 이전 로그 교체");
         WatchAlarms.channels(this);
         try{
@@ -47,9 +47,9 @@ public class SmartWakeService extends Service implements SensorEventListener {
             if(!WatchAlarms.sensors(this))throw new SecurityException("심박 권한 부족");
             sensors=getSystemService(SensorManager.class);Sensor motion=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER),hr=sensors.getDefaultSensor(Sensor.TYPE_HEART_RATE);
             if(motion==null||hr==null||!sensors.registerListener(this,motion,SensorManager.SENSOR_DELAY_NORMAL)||!sensors.registerListener(this,hr,SensorManager.SENSOR_DELAY_NORMAL))throw new IllegalStateException("센서 등록 실패");
-            lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MyRoutine:SmartWake");lock.acquire(Math.max(1000,Math.min(WatchRules.MEASURE_WINDOW+10000,due-System.currentTimeMillis()+10000)));
+            lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MyRoutine:SmartWake");lock.acquire(Math.max(1000,Math.min(86400000L+10000,due-System.currentTimeMillis()+10000)));
             SleepLog.event(this,due,"sensor","움직임·심박 센서 등록 성공");
-            WatchAlarms.prefs(this).edit().putString("status","기상 전 60분 센서 추정 중").apply();handler.postDelayed(evaluate,60000);
+            WatchAlarms.prefs(this).edit().putString("status","수면 일정 센서 추정 중").apply();handler.postDelayed(evaluate,60000);
         }catch(RuntimeException e){finished=true;SleepLog.event(this,due,"error","센서 시작 실패 · "+e.getClass().getSimpleName());WatchAlarms.prefs(this).edit().putString("status","센서 사용 불가 · 목표 시각 알람 유지").apply();stopSelf();}
         return START_NOT_STICKY;
     }
@@ -60,5 +60,5 @@ public class SmartWakeService extends Service implements SensorEventListener {
         last=new float[]{e.values[0],e.values[1],e.values[2]};
     }
     @Override public void onAccuracyChanged(Sensor s,int accuracy){}
-    @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);if(sensors!=null)sensors.unregisterListener(this);if(lock!=null&&lock.isHeld())lock.release();if(!finished&&due>0)SleepLog.event(this,due,"stop",System.currentTimeMillis()>=due?"목표 시각 도달 · 측정 종료":"측정 중단 · 일정 변경 또는 서비스 종료");stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+    @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);if(sensors!=null)sensors.unregisterListener(this);if(lock!=null&&lock.isHeld())lock.release();if(!finished&&due>0)SleepLog.event(this,due,"stop",System.currentTimeMillis()>=due?"목표 시각 도달 · 측정 종료":"측정 중단 · 일정 변경 또는 서비스 종료");SleepTransfer.publish(this);stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

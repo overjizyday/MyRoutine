@@ -49,6 +49,8 @@ final class WatchAlarms {
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,trigger,alarm(c,BATTERY,due,PendingIntent.FLAG_UPDATE_CURRENT));
         }catch(RuntimeException e){p.edit().putLong("next_battery",0).putString("battery_status","충전 확인 예약 실패 · 권한 확인").apply();}
     }
+    static long sleepStart(Context c,long due){for(String pair:prefs(c).getString("sleep_starts","").split(",")){String[] a=pair.split(":");try{if(a.length==2&&Long.parseLong(a[0])==due)return Long.parseLong(a[1]);}catch(NumberFormatException ignored){}}return due-WatchRules.MEASURE_WINDOW;}
+    static boolean measuring(Context c,long now,long due){return due>0&&now>=sleepStart(c,due)&&now<due;}
     static long[] sleepEnds(SharedPreferences p){String raw=p.getString("sleep_ends","");if(raw.isEmpty())return new long[0];try{return java.util.Arrays.stream(raw.split(",")).mapToLong(Long::parseLong).toArray();}catch(NumberFormatException e){return new long[0];}}
     @SuppressLint("ScheduleExactAlarm") static void wakeSchedule(Context c){
         SharedPreferences p=prefs(c);long now=System.currentTimeMillis();
@@ -62,7 +64,7 @@ final class WatchAlarms {
             p.edit().putLong("next_wake",due).putString("status","기상 예약 · "+format(due)).commit();
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(due,open(c)),alarm(c,WAKE,due,PendingIntent.FLAG_UPDATE_CURRENT));
             // Schedule the analysis start even without sensor permission so failures are recorded.
-            try{am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,Math.max(now+500,due-WatchRules.MEASURE_WINDOW),alarm(c,START,due,PendingIntent.FLAG_UPDATE_CURRENT));}
+            try{am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,Math.max(now+500,sleepStart(c,due)),alarm(c,START,due,PendingIntent.FLAG_UPDATE_CURRENT));}
             catch(RuntimeException e){p.edit().putString("status","측정 시작 예약 실패 · 정시 알람 유지").apply();}
         }catch(RuntimeException e){cancelWake(c);p.edit().putString("status","센서/알람 예약 확인 필요").apply();}
     }
@@ -86,6 +88,7 @@ final class WatchAlarms {
         if(!early&&now-due>120000){p.edit().putLong("last_fired",due).putLong("next_wake",0).apply();wakeSchedule(c);return;}
         SleepLog.begin(c,due,"측정 시작 기록 없음 · 정시 백업");
         SleepLog.event(c,due,"wake",early?"조기 기상 조건 충족 · 워치 진동 요청":"목표 시각 도달 · 조기 기상 미실행");
+        SleepTransfer.publish(c);
         channels(c);PendingIntent dismiss=PendingIntent.getBroadcast(c,44,new Intent(c,WatchReceiver.class).setAction(DISMISS),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         c.getSystemService(NotificationManager.class).notify(52,new Notification.Builder(c,WAKE_CHANNEL).setSmallIcon(com.myroutine.watch.R.drawable.ic_watch).setContentTitle(early?"스마트 기상":"기상 시간").setContentText(early?"움직임·심박 변화 감지 · 수면 단계 추정":"목표 시각 도달").setCategory(Notification.CATEGORY_ALARM).setContentIntent(open(c)).addAction(new Notification.Action.Builder(null,"끄기",dismiss).build()).setAutoCancel(true).build());
         p.edit().putLong("last_fired",due).putLong("next_wake",0).putString("last_result",(early?"조기 기상 추정":"목표 시각 기상")+" · "+format(now)).commit();

@@ -7,10 +7,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 try:
     from .lunar import lunar_date, lunar_occurrences
-    from . import calendar_io, transit, ledger, github_sync
+    from . import calendar_io, transit, ledger, github_sync, sleep_data
 except ImportError:
     from lunar import lunar_date, lunar_occurrences
-    import calendar_io, transit, ledger, github_sync
+    import calendar_io, transit, ledger, github_sync, sleep_data
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
@@ -879,6 +879,7 @@ class Handler(BaseHTTPRequestHandler):
         s=self.server.store
         try:
             if method=='GET':
+                if path=='/api/sleep/history': return self.respond(200,sleep_data.history(s))
                 if path=='/api/pending': return self.respond(200,{'events':s.pending()})
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
                 if path=='/api/plans': return self.respond(200,s.plan_status())
@@ -900,13 +901,17 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/sleep/upload','/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path in ('/api/github-sync/run','/api/github-sync/settings'):
                     controller=self.server.github_sync
                     if controller is None: raise ValueError('GitHub 동기화 미설정')
                     return self.respond(200,controller.trigger() if path.endswith('/run') else controller.configure(data.get('interval_minutes'),data.get('descriptions_enabled'),data.get('commands_enabled'),data.get('selected_set')))
+                if path=='/api/sleep/upload': return self.respond(200,sleep_data.upload(s,data))
+                if path=='/api/sleep/detail': return self.respond(200,sleep_data.detail(s,data))
+                if path=='/api/sleep/mood': return self.respond(200,sleep_data.mood(s,data))
+                if path=='/api/sleep/delete': return self.respond(200,sleep_data.delete(s,data))
                 if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))
                 if path=='/api/ledger/read': return self.respond(200,ledger.read(s,data.get('period')))
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))

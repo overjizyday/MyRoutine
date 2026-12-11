@@ -24,7 +24,7 @@ final class SleepLog {
         try(BufferedReader in=new BufferedReader(new InputStreamReader(file(c).openRead(),StandardCharsets.UTF_8))){
             String header=in.readLine();if(header==null||!header.startsWith("due,"))return result;
             result.due=Long.parseLong(header.substring(4));in.readLine();
-            String line;while((line=in.readLine())!=null&&result.rows.size()<150){
+            String line;while((line=in.readLine())!=null&&result.rows.size()<1500){
                 String[] a=line.split(",",-1);if(a.length!=10)continue;
                 try{result.rows.add(new Entry(Long.parseLong(a[0]),a[1],a[2],Integer.parseInt(a[3]),Integer.parseInt(a[4]),Integer.parseInt(a[5]),Double.parseDouble(a[6]),Double.parseDouble(a[7]),Integer.parseInt(a[8]),a[9]));}catch(NumberFormatException ignored){}
             }
@@ -42,11 +42,11 @@ final class SleepLog {
     static synchronized void begin(Context c,long due,String reason){
         if(due<=0)return;Snapshot s=read(c);
         if(s.due==due)return;
-        s=new Snapshot();s.due=due;s.rows.add(new Entry(System.currentTimeMillis(),"start","unknown",0,0,0,Double.NaN,Double.NaN,0,reason));
+        SleepTransfer.archive(c);s=new Snapshot();s.due=due;s.rows.add(new Entry(System.currentTimeMillis(),"start","unknown",0,0,0,Double.NaN,Double.NaN,0,reason));
         WatchAlarms.prefs(c).edit().remove("sleep_log_error").apply();write(c,s);
     }
     static synchronized void add(Context c,long due,Entry e){
-        Snapshot s=read(c);if(s.due!=due||s.rows.size()>=150)return;s.rows.add(e);write(c,s);
+        Snapshot s=read(c);if(s.due!=due||s.rows.size()>=1500)return;s.rows.add(e);write(c,s);
     }
     static void event(Context c,long due,String kind,String reason){add(c,due,new Entry(System.currentTimeMillis(),kind,"unknown",0,0,0,Double.NaN,Double.NaN,0,reason));}
     static String stage(String s){switch(s){case "light":return "얕은 잠 추정";case "deep":return "깊은 잠 추정";case "uncertain":return "판정 불확실";default:return "자료 부족";}}
