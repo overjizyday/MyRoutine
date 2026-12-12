@@ -29,7 +29,7 @@ public class ReminderService extends Service {
     }
     private PendingIntent open(){return PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);}
     private Notification ongoing(String text){
-        PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,ReminderService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent legacyStop=PendingIntent.getService(this,1,new Intent(this,ReminderService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_NO_CREATE);if(legacyStop!=null)legacyStop.cancel();
         Notification.Builder n=new Notification.Builder(this,SERVICE).setSmallIcon(R.drawable.ic_bell).setContentTitle("MyRoutine · 수신 중").setContentText(text.startsWith("연결 정상")?"진행 중인 일정 없음":text).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open()).setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false);
         JSONObject snapshot=currentSchedule;long age=SystemClock.elapsedRealtime()-currentChecked;
         if(snapshot!=null&&age>=0&&age<25000&&currentIdentity.equals(DeadlineCache.identity(this))){
@@ -40,10 +40,15 @@ public class ReminderService extends Service {
                 String key=active.optString("completion_key");
                 Intent complete=new Intent(this,MainActivity.class).setAction("COMPLETE_"+key).putExtra("complete_key",key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 PendingIntent action=PendingIntent.getActivity(this,43,complete,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+                if(CalendarItemEditor.supports(active)&&!key.isEmpty()){
+                    Intent edit=new Intent(this,MainActivity.class).setAction("EDIT_"+key).putExtra("edit_key",key).putExtra("edit_identity",currentIdentity).putExtra("calendar_day",snapshot.optString("day")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    PendingIntent editAction=PendingIntent.getActivity(this,44,edit,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+                    n.addAction(new Notification.Action.Builder(null,"일정 수정",editAction).build());
+                }
                 n.setContentTitle(active.optString("title")).setContentText(((end-now+59)/60)+"분 남음 · "+(progress/10)+"%").setProgress(1000,progress,false).setSubText("MyRoutine · 진행 중").addAction(new Notification.Action.Builder(null,"일정 완료",action).build());
             }
         }
-        return n.addAction(new Notification.Action.Builder(null,"중지",stop).build()).build();
+        return n.build();
     }
     private void foreground(){
         Notification n=ongoing("서버 연결 확인 중");locationForeground=false;
@@ -55,7 +60,7 @@ public class ReminderService extends Service {
     }
     static final String SHOW_FOCUS_HOME="SHOW_FOCUS_HOME";
     @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&SHOW_FOCUS_HOME.equals(intent.getAction())){if(running&&focus!=null){focus.showFocusHome();return START_STICKY;}android.widget.Toast.makeText(this,"수신 서비스를 먼저 연결하세요.",android.widget.Toast.LENGTH_SHORT).show();stopSelf();return START_NOT_STICKY;}if(intent!=null&&"STOP_COMMUTE".equals(intent.getAction())){CommuteMonitor.disable(this);if(commute!=null){commute.close();commute=null;}if(!running){stopSelf();return START_NOT_STICKY;}foreground();return START_STICKY;}if(intent!=null&&"STOP_FOCUS".equals(intent.getAction())){if(focus!=null){focus.disable();return START_STICKY;}SharedPreferences fp=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);fp.edit().putBoolean("enabled",false).putLong("revision",fp.getLong("revision",0)+1).putLong("deadline",0).putLong("end_at",0).putString("status","집중 모드 꺼짐").apply();FocusDnd.release(this);stopSelf();return START_NOT_STICKY;}
-        if(intent!=null&&"STOP".equals(intent.getAction())){config.edit().putBoolean("reception_requested",false).apply();running=false;stopSelf();return START_NOT_STICKY;}
+        if(intent!=null&&"STOP".equals(intent.getAction())){if(running)return START_STICKY;if(!config.getBoolean("reception_requested",false)){stopSelf();return START_NOT_STICKY;}}
         if(intent==null&&!config.getBoolean("reception_requested",false)){stopSelf();return START_NOT_STICKY;}
         foreground();if(locationForeground&&commute==null){commute=new CommuteMonitor(this);commute.start();}else if(!locationForeground&&commute!=null){commute.close();commute=null;}
         config.edit().putBoolean("reception_requested",true).apply();if(worker==null){running=true;main.post(progressTick);worker=Executors.newSingleThreadScheduledExecutor();worker.scheduleWithFixedDelay(this::poll,0,10,TimeUnit.SECONDS);focus=new FocusMonitor(this);focus.start();widgetWorker=Executors.newSingleThreadScheduledExecutor();widgetWorker.scheduleWithFixedDelay(this::syncWidget,0,5,TimeUnit.MINUTES);}return START_STICKY;}

@@ -16,7 +16,7 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
-    private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone,currentDescription,focusHome;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion;
+    private TextView status,focusStatus,date,serverDetail,agendaStatus,ddayTitle,ddayValue,ddayDetail;private LinearLayout ddayCard;private ProgressBar currentProgress;private Button currentDone,currentDescription,currentEdit,focusHome;private JSONArray banners=new JSONArray();private int bannerIndex;private long nextBanner;private String bannerIdentity="";private String requestedCompletion,requestedEdit,requestedEditIdentity;
     private LinearLayout agenda; private Button retryPhotos,githubNow,githubSettings; private TextView githubStatus; private boolean githubBusy; private int githubMinutes=5; private long githubNextPoll;
     private LocalDate selected=LocalDate.now(DeadlineDay.KST);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -46,7 +46,8 @@ public class MainActivity extends Activity {
         ddayCard.setVisibility(View.GONE);
         ddayCard.setOnClickListener(v->advanceBanner(1,true));
         ddayCard.setOnTouchListener(new View.OnTouchListener(){float x;public boolean onTouch(View v,android.view.MotionEvent e){if(e.getAction()==android.view.MotionEvent.ACTION_DOWN){x=e.getX();return true;}if(e.getAction()==android.view.MotionEvent.ACTION_UP){float delta=e.getX()-x;if(Math.abs(delta)>RoutineUi.dp(MainActivity.this,35))advanceBanner(delta<0?1:-1,true);else v.performClick();return true;}return true;}});
-        requestedCompletion=getIntent().getStringExtra("complete_key");
+        requestedCompletion=getIntent().getStringExtra("complete_key");requestedEdit=getIntent().getStringExtra("edit_key");requestedEditIdentity=getIntent().getStringExtra("edit_identity");getIntent().removeExtra("edit_key");getIntent().removeExtra("edit_identity");
+        if(state!=null&&requestedEdit==null){requestedEdit=state.getString("requested_edit");requestedEditIdentity=state.getString("requested_edit_identity");}
         if(requestedCompletion==null)try{String d=getIntent().getStringExtra("calendar_day");if(d!=null)selected=LocalDate.parse(d);}catch(Exception ignored){}
         date=RoutineUi.label(root,"",21);
         LinearLayout days=new LinearLayout(this);root.addView(days);
@@ -58,6 +59,7 @@ public class MainActivity extends Activity {
         focusStatus=RoutineUi.label(hero,"일정을 불러오는 중",24);focusStatus.setTextColor(RoutineUi.WHITE);
         currentProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);currentProgress.setMax(1000);hero.addView(currentProgress,new LinearLayout.LayoutParams(-1,RoutineUi.dp(this,12)));currentProgress.setVisibility(View.GONE);
         currentDone=RoutineUi.button(hero,"일정 완료");currentDone.setVisibility(View.GONE);currentDescription=RoutineUi.button(hero,"현재 일정 설명");currentDescription.setVisibility(View.GONE);
+        currentEdit=RoutineUi.button(hero,"현재 일정 수정");currentEdit.setVisibility(View.GONE);
         focusHome=RoutineUi.button(hero,"집중 화면 열기 ›");focusHome.setVisibility(View.GONE);focusHome.setOnClickListener(v->openFocusHome());
         agendaStatus=RoutineUi.label(root,"",14);
         LinearLayout syncCard=RoutineUi.card(root);
@@ -74,7 +76,7 @@ public class MainActivity extends Activity {
         if(prefs.getString("token","").isEmpty())RoutineUi.button(root,"설정 · 서버 연결").setOnClickListener(v->go(AppSettingsActivity.class));
         render();
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);requestedCompletion=intent.getStringExtra("complete_key");if(requestedCompletion!=null)choose(LocalDate.now(DeadlineDay.KST));else try{String d=intent.getStringExtra("calendar_day");if(d!=null)choose(LocalDate.parse(d));}catch(Exception ignored){}}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);requestedCompletion=intent.getStringExtra("complete_key");requestedEdit=intent.getStringExtra("edit_key");requestedEditIdentity=intent.getStringExtra("edit_identity");intent.removeExtra("edit_key");intent.removeExtra("edit_identity");if(requestedCompletion!=null)choose(LocalDate.now(DeadlineDay.KST));else try{String d=intent.getStringExtra("calendar_day");if(d!=null)choose(LocalDate.parse(d));}catch(Exception ignored){}}
     private void go(Class<?> cls){startActivity(new Intent(this,cls));}
     private void menu(LinearLayout root,String number,String title,String detail,Class<?> cls){
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);RoutineUi.card(root,row);
@@ -114,14 +116,23 @@ public class MainActivity extends Activity {
     private void renderCurrent(){long now=System.currentTimeMillis()/1000;JSONObject next=null,active=null;
         for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null||x.optBoolean("completed")||x.optBoolean("skipped")||x.optBoolean("all_day"))continue;if(x.optLong("start")<=now&&now<x.optLong("end")&&active==null)active=x;if(x.optLong("start")>now&&next==null)next=x;}
         currentProgress.setVisibility(active!=null?View.VISIBLE:View.GONE);currentDone.setVisibility(active!=null&&active.has("completion_key")?View.VISIBLE:View.GONE);
+        currentEdit.setVisibility(active!=null&&CalendarItemEditor.supports(active)?View.VISIBLE:View.GONE);
         currentDescription.setVisibility(active!=null&&!active.optString("description","").isEmpty()?View.VISIBLE:View.GONE);
-        if(active!=null){JSONObject target=active;currentDescription.setOnClickListener(v->DescriptionUi.show(this,target.optString("title"),target.optString("description","")));String day=selected.toString();currentProgress.setProgress((int)Math.max(0,Math.min(1000,1000*(now-active.optLong("start"))/Math.max(1,active.optLong("end")-active.optLong("start")))));currentDone.setOnClickListener(v->confirmCompletion(target,day));}
+        if(active!=null){JSONObject target=active;currentEdit.setOnClickListener(v->editSchedule(target));currentDescription.setOnClickListener(v->DescriptionUi.show(this,target.optString("title"),target.optString("description","")));String day=selected.toString();currentProgress.setProgress((int)Math.max(0,Math.min(1000,1000*(now-active.optLong("start"))/Math.max(1,active.optLong("end")-active.optLong("start")))));currentDone.setOnClickListener(v->confirmCompletion(target,day));}
         focusStatus.setText(active!=null?active.optString("title")+" · "+((active.optLong("end")-now+59)/60)+"분 남음"+(next!=null?"\n다음 "+clock(next.optLong("start"))+" "+next.optString("title"):""):next!=null?"다음 "+clock(next.optLong("start"))+" · "+next.optString("title"):"예정된 일정 없음");}
     private void confirmCompletion(JSONObject item,String day){
         if(completing)return;
         new AlertDialog.Builder(this).setTitle(item.optString("title")+" · 수행 결과")
             .setItems(new String[]{"✓ 완료","△ 부분 완료","× 미수행","기록 취소"},(d,w)->{if(w==0)complete(item,day);else recordOutcome(item,day,new String[]{"","partial","missed","unrecorded"}[w]);})
             .setNegativeButton("닫기",null).show();
+    }
+    private void editSchedule(JSONObject row){if(CalendarItemEditor.supports(row))CalendarItemEditor.open(this,worker,prefs,row.optString("set_id","main"),row,()->loadAgenda());}
+    private void showRequestedEdit(){
+        if(requestedEdit==null)return;
+        String key=requestedEdit,identity=requestedEditIdentity;requestedEdit=null;requestedEditIdentity=null;
+        if(identity==null||!identity.equals(DeadlineCache.identity(this))){Toast.makeText(this,"서버 연결이 변경되었습니다. 현재 일정을 직접 선택하세요.",Toast.LENGTH_LONG).show();return;}
+        for(int i=0;i<items.length();i++){JSONObject row=items.optJSONObject(i);if(row!=null&&key.equals(row.optString("completion_key"))&&CalendarItemEditor.supports(row)){editSchedule(row);return;}}
+        Toast.makeText(this,"일정이 변경되었거나 삭제되었습니다. 현재 시간표에서 선택하세요.",Toast.LENGTH_LONG).show();
     }
     private void showRequestedCompletion(){
         if(requestedCompletion==null)return;
@@ -321,7 +332,7 @@ public class MainActivity extends Activity {
         int id=++requestId;String day=selected.toString();loading=true;agendaStatus.setText("일정 동기화 중…");
         worker.execute(()->{JSONArray data=null;String error="";try{data=Api.request(this,base,key,"/api/agenda",new JSONObject().put("day",day)).getJSONArray("items");}catch(Exception e){error=e.getMessage();}
             JSONArray dd=null;String identity=DeadlineCache.identity(this);if(data!=null){try{long requested=SystemClock.elapsedRealtime();dd=Api.request(this,base,key,"/api/dday",null).getJSONArray("items");DeadlineCache.save(this,dd,base,key,requested);}catch(Exception ignored){}}
-            JSONArray out=data,days=dd;String err=error;runOnUiThread(()->{if(isDestroyed()||id!=requestId||!base.equals(prefs.getString("address",""))||!key.equals(prefs.getString("token","")))return;loading=false;if(out!=null){items=out;agendaStatus.setText("");setBanners(days,identity);renderAgenda();renderCurrent();showRequestedCompletion();}else agendaStatus.setText("동기화 실패: "+err);});});
+            JSONArray out=data,days=dd;String err=error;runOnUiThread(()->{if(isDestroyed()||id!=requestId||!base.equals(prefs.getString("address",""))||!key.equals(prefs.getString("token","")))return;loading=false;if(out!=null){items=out;agendaStatus.setText("");setBanners(days,identity);renderAgenda();renderCurrent();showRequestedEdit();showRequestedCompletion();}else agendaStatus.setText("동기화 실패: "+err);});});
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
     @Override protected void onResume(){super.onResume();String identity=DeadlineCache.identity(this);if(!identity.equals(agendaIdentity)){agendaIdentity=identity;requestId++;loading=false;items=new JSONArray();banners=new JSONArray();ddayCard.setVisibility(View.GONE);renderAgenda();render();}ReceptionRestore.startIfRequested(this);ScheduleWake.refresh(this);handler.removeCallbacks(refresh);handler.post(refresh);loadAgenda();}

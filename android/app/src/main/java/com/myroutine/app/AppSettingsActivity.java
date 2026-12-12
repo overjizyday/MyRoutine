@@ -43,7 +43,7 @@ public class AppSettingsActivity extends Activity {
         token=field(server,"인증 토큰","token.txt · 64자리",prefs.getString("token",""),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         token.setSaveEnabled(false);
         RoutineUi.button(server,"저장 및 수신 시작").setOnClickListener(v->save());
-        RoutineUi.button(server,"수신 중지").setOnClickListener(v->{stopReception("수신 중지됨");render();});
+        RoutineUi.button(server,"수신 서비스 관리").setOnClickListener(v->new AlertDialog.Builder(this).setTitle("수신 서비스 관리").setMessage("수신을 중지하면 일정 알림과 집중 모드 및 서버 상태 확인이 중단됩니다. 휴대폰 사용이 필요하면 현재 일정을 수정하는 것을 권장합니다.").setNegativeButton("취소",null).setNeutralButton("일정 수정", (d,w)->startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP))).setPositiveButton("수신 중지…",(d,w)->new AlertDialog.Builder(this).setTitle("수신 중지 확인").setMessage("정말 수신 서비스를 중지하시겠습니까? 설정에서 다시 시작할 수 있습니다.").setNegativeButton("계속 수신",null).setPositiveButton("수신 중지",(dd,ww)->{stopReception("수신 중지됨");render();}).show()).show());
         RoutineUi.button(server,"인증 해제").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("이 기기의 서버 인증만 해제할까요? 서버 일정은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("해제",(d,w)->{
             stopReception("인증 해제");prefs.edit().remove("address").remove("token").apply();ScheduleWake.clearIdentity(this);DeadlineWidget.renderAll(this);address.setText("");token.setText("");render();
         }).show());
