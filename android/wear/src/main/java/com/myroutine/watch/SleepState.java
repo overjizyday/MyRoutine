@@ -13,7 +13,7 @@ final class SleepState {
         last=at;confidence=0;
         boolean valid=samples>=60&&hearts>=3&&Double.isFinite(bpm)&&Double.isFinite(spread)&&spread<=18;
         double motion=samples>0?(double)moving/samples:1;
-        if(!valid){quiet.clear();candidates.clear();recovery=0;stage="unknown";reason="sensor quality insufficient";return;}
+        if(!valid){quiet.clear();candidates.clear();recovery=0;if(onset>0)awake=true;stage="unknown";reason="sensor quality insufficient";return;}
         boolean calm=motion<.025&&spread<=8;
         if(onset==0){
             if(!calm){quiet.clear();awakeReference=Double.isFinite(awakeReference)?awakeReference*.9+bpm*.1:bpm;}
@@ -23,7 +23,7 @@ final class SleepState {
                 double[] v=quiet.stream().mapToDouble(Double::doubleValue).sorted().toArray();
                 boolean stablePulse=v[17]-v[2]<=8;
                 boolean drop=Double.isFinite(awakeReference)&&v[10]<=awakeReference-3;
-                if(stablePulse&&(drop||!Double.isFinite(awakeReference))){
+                if(stablePulse&&(drop||quiet.size()==20&&(!Double.isFinite(awakeReference)||v[17]-v[2]<=4))){
                     onset=at-19*60000L;anchor=v[6];baseline=anchor;slept=20;stable.addAll(quiet);quiet.clear();stage="deep";reason="estimated onset; quiet proxy only";confidence=drop?70:50;
                 }
             }

@@ -10,8 +10,8 @@ public class SmartWakeService extends Service implements SensorEventListener {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private SensorManager sensors;private PowerManager.WakeLock lock;
     private long due;
-    private int samples,moving,hrCount,baselineCount,consecutive;
-    private double hrTotal,baselineTotal;private final java.util.ArrayDeque<Double> history=new java.util.ArrayDeque<>();private final java.util.ArrayDeque<Boolean> recent=new java.util.ArrayDeque<>();
+    private int samples,moving,hrCount;
+    private double hrTotal;
     private float[] last;private long motionAt;private double hrMin=Double.POSITIVE_INFINITY,hrMax=Double.NEGATIVE_INFINITY;private final SleepState state=new SleepState();
     private boolean finished;
     private final Runnable evaluate=new Runnable(){public void run(){

@@ -12,9 +12,15 @@ def upload(store, data):
     if len(rows)<2 or len(rows)>1502 or len(rows[0])!=2 or rows[0][0]!='due': raise ValueError('invalid sleep CSV')
     due=int(rows[0][1])
     if not 946684800000<=due<=4102444800000: raise ValueError('invalid due')
-    if rows[1][:10]!=['time_ms','kind','estimate','motion_samples','moving_samples','hr_samples','mean_bpm','baseline_bpm','consecutive','reason']: raise ValueError('invalid header')
+    if rows[1]!=['time_ms','kind','estimate','motion_samples','moving_samples','hr_samples','mean_bpm','baseline_bpm','consecutive','reason']: raise ValueError('invalid header')
     for row in rows[2:]:
         if len(row)!=len(rows[1]) or not due-86400000<=int(row[0])<=due+86400000: raise ValueError('invalid row')
+        if row[1] not in ('minute','start','sensor','wake','stop','error','link','phone','onset'): raise ValueError('invalid row kind')
+        if row[2] not in ('light','deep','uncertain','unknown','pre_sleep','awake'): raise ValueError('invalid stage')
+        if min(map(int,row[3:6]))<0 or int(row[4])>int(row[3]): raise ValueError('invalid samples')
+        for v in row[6:8]:
+            x=float(v)
+            if not math.isnan(x) and not 35<=x<=150: raise ValueError('invalid heart rate')
         if row[1]=='minute':
             if min(map(int,row[3:6]))<0 or int(row[4])>int(row[3]): raise ValueError('invalid samples')
             for v in row[6:8]:
@@ -47,7 +53,11 @@ def summarize(row,detail=False):
 def history(store):
     with store.db() as db:
         init(db)
-        return {'items':[summarize(r) for r in db.execute('SELECT * FROM sleep_sessions ORDER BY due DESC LIMIT 90')]}
+        items=[summarize(r) for r in db.execute('SELECT * FROM sleep_sessions ORDER BY due DESC LIMIT 90')]
+        def period(days):
+            recent=[r for r in items if r['due']>=int(time.time()*1000)-days*86400000]
+            return {'sessions':len(recent),'average_measured_minutes':round(sum(r['measured_minutes'] for r in recent)/len(recent),1) if recent else None,'average_sleep_candidate_minutes':round(sum(r['estimated_sleep_minutes'] for r in recent)/len(recent),1) if recent else None}
+        return {'items':items,'week':period(7),'month':period(30)}
 
 def detail(store,data):
     with store.db() as db:

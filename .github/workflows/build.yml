@@ -84,8 +84,9 @@ jobs:
       - name: Test watch alarm and sensor rules
         run: |
           mkdir -p /tmp/watch-tests
-          javac -d /tmp/watch-tests android/wear/src/main/java/com/myroutine/watch/WatchRules.java android/tests/WatchRulesTest.java
+          javac -d /tmp/watch-tests android/wear/src/main/java/com/myroutine/watch/WatchRules.java android/tests/WatchRulesTest.java android/wear/src/main/java/com/myroutine/watch/SleepState.java android/tests/SleepStateTest.java
           java -cp /tmp/watch-tests com.myroutine.watch.WatchRulesTest
+          java -cp /tmp/watch-tests com.myroutine.watch.SleepStateTest
       - name: Test smart wake synchronization gate
         run: |
           mkdir -p /tmp/smart-wake-tests
