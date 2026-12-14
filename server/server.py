@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.24'
+VERSION = '0.13.25'
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -910,6 +910,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200,controller.trigger() if path.endswith('/run') else controller.configure(data.get('interval_minutes'),data.get('descriptions_enabled'),data.get('commands_enabled'),data.get('selected_set')))
                 if path=='/api/sleep/upload': return self.respond(200,sleep_data.upload(s,data))
                 if path=='/api/sleep/detail': return self.respond(200,sleep_data.detail(s,data))
+                if path=='/api/sleep/export': return self.respond(200,sleep_data.export_csv(s,data))
                 if path=='/api/sleep/mood': return self.respond(200,sleep_data.mood(s,data))
                 if path=='/api/sleep/delete': return self.respond(200,sleep_data.delete(s,data))
                 if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))

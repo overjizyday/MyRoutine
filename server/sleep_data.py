@@ -66,6 +66,13 @@ def detail(store,data):
         if not r: raise ValueError('session not found')
         return summarize(r,True)
 
+def export_csv(store,data):
+    with store.db() as db:
+        init(db)
+        r=db.execute('SELECT id,csv,digest FROM sleep_sessions WHERE id=?',(str(data.get('id')),)).fetchone()
+        if not r: raise ValueError('session not found')
+        return dict(id=r['id'],csv=r['csv'],digest=r['digest'])
+
 def mood(store,data):
     value=data.get('mood')
     if type(value) is not int or not 1<=value<=5: raise ValueError('invalid mood')

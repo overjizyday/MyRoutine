@@ -15,6 +15,7 @@ public class SmartWakeService extends Service implements SensorEventListener {
     private float[] last;private long motionAt;private double hrMin=Double.POSITIVE_INFINITY,hrMax=Double.NEGATIVE_INFINITY;private final SleepState state=new SleepState();
     private boolean finished;
     private int mode=-1,minutes;
+    private long previousElapsed,previousUptime,previousWall;
     private Sensor motionSensor,heartSensor;
     private int batteryLevel(){Intent b=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));if(b==null)return -1;int raw=b.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=b.getIntExtra(BatteryManager.EXTRA_SCALE,0);return raw>=0&&scale>0?raw*100/scale:-1;}
     private boolean charging(){Intent b=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));return b!=null&&b.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;}
@@ -29,6 +30,9 @@ public class SmartWakeService extends Service implements SensorEventListener {
     private final Runnable evaluate=new Runnable(){public void run(){
         long now=System.currentTimeMillis();
         if(!WatchAlarms.measuring(SmartWakeService.this,now,due)||due!=WatchAlarms.prefs(SmartWakeService.this).getLong("next_wake",0)){stopSelf();return;}
+        long elapsed=SystemClock.elapsedRealtime(),uptime=SystemClock.uptimeMillis();
+        long elapsedGap=elapsed-previousElapsed,uptimeGap=uptime-previousUptime,wallGap=now-previousWall;
+        previousElapsed=elapsed;previousUptime=uptime;previousWall=now;
         int level=batteryLevel();minutes++;
         if(minutes%10==0)batteryRecord(level,"periodic");
         int next=WatchRules.batteryMode(level,charging(),WatchRules.earlyWindow(now,due));
@@ -37,7 +41,7 @@ public class SmartWakeService extends Service implements SensorEventListener {
         long previousOnset=state.onset;
         state.update(now,samples,moving,hrCount,mean,hrCount>0?hrMax-hrMin:Double.NaN,WatchRules.earlyWindow(now,due));
         if(previousOnset==0&&state.onset>0)SleepLog.event(SmartWakeService.this,due,"onset","estimated onset "+state.onset);
-        SleepLog.add(SmartWakeService.this,due,new SleepLog.Entry(now,"minute",state.stage,samples,moving,hrCount,mean,state.baseline,state.streak(),state.reason+" | v3 quality "+state.confidence+" | min "+hrMin+" max "+hrMax));
+        SleepLog.add(SmartWakeService.this,due,new SleepLog.Entry(now,"minute",state.stage,samples,moving,hrCount,mean,state.baseline,state.streak(),state.reason+" | v3 quality "+state.confidence+" | min "+hrMin+" max "+hrMax+" | elapsed_ms "+elapsedGap+" uptime_ms "+uptimeGap+" wall_ms "+wallGap+" lock "+(lock!=null&&lock.isHeld())+" mode "+mode));
         samples=moving=hrCount=0;hrTotal=0;hrMin=Double.POSITIVE_INFINITY;hrMax=Double.NEGATIVE_INFINITY;
         if(state.ring()){finished=true;WatchAlarms.ring(SmartWakeService.this,due,true);stopSelf();return;}
         if(next!=mode){if(!configure(next)){SleepLog.event(SmartWakeService.this,due,"error","센서 모드 변경 실패");stopSelf();return;}batteryRecord(level,"mode "+mode);}
@@ -65,7 +69,7 @@ public class SmartWakeService extends Service implements SensorEventListener {
             batteryRecord(level,"mode "+mode);
             lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MyRoutine:SmartWake");lock.acquire(Math.max(1000,Math.min(86400000L+10000,due-System.currentTimeMillis()+10000)));
             SleepLog.event(this,due,"sensor","움직임·심박 센서 등록 성공");
-            WatchAlarms.prefs(this).edit().putString("status","수면 일정 센서 추정 중").apply();handler.postDelayed(evaluate,60000);
+            WatchAlarms.prefs(this).edit().putString("status","수면 일정 센서 추정 중").apply();previousElapsed=SystemClock.elapsedRealtime();previousUptime=SystemClock.uptimeMillis();previousWall=System.currentTimeMillis();handler.postDelayed(evaluate,60000);
         }catch(RuntimeException e){finished=true;SleepLog.event(this,due,"error","센서 시작 실패 · "+e.getClass().getSimpleName());WatchAlarms.prefs(this).edit().putString("status","센서 사용 불가 · 목표 시각 알람 유지").apply();stopSelf();}
         return START_NOT_STICKY;
     }
