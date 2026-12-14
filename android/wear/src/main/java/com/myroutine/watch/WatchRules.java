@@ -3,6 +3,11 @@ import java.time.*;
 /** A conservative, experimental movement/heart-rate proxy, not sleep staging. */
 final class WatchRules {
     static final long WINDOW=30*60*1000L, MEASURE_WINDOW=60*60*1000L;
+    static int batteryMode(int level,boolean charging,boolean early){
+        if(!charging&&level>=0&&level<=19)return 0;
+        if(early||charging||level>=60)return 3;
+        return level>=40||level<0?2:1;
+    }
     static long next(long now,int h,int m,ZoneId zone){
         ZonedDateTime t=Instant.ofEpochMilli(now).atZone(zone);
         ZonedDateTime n=t.toLocalDate().atTime(h,m).atZone(zone);

@@ -35,6 +35,12 @@ public class WatchRulesTest{
         check("unknown".equals(WatchRules.estimate(300,20,0,63,58)));
         check("uncertain".equals(WatchRules.estimate(300,150,4,63,58)));
         check(WatchRules.reason(300,20,0,63,58).contains("심박"));
+        check(WatchRules.batteryMode(70,false,false)==3);
+        check(WatchRules.batteryMode(45,false,false)==2);
+        check(WatchRules.batteryMode(25,false,false)==1);
+        check(WatchRules.batteryMode(19,false,true)==0);
+        check(WatchRules.batteryMode(25,false,true)==3);
+        check(WatchRules.batteryMode(10,true,false)==3);
         System.out.println("Watch measurement window, alarm and experimental signal rules: OK");
     }
 }

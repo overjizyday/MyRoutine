@@ -57,15 +57,16 @@ final class WatchAlarms {
         if(!p.getBoolean("smart",false)||!exact(c)||!notifications(c)){cancelWake(c);p.edit().putString("status","스마트 기상 꺼짐 또는 알람/알림 권한 필요").apply();return;}
         long due=WatchRules.nextSleepEnd(now,p.getLong("last_fired",0),p.getLong("next_wake",0),sleepEnds(p));
         if(due==0){cancelWake(c);p.edit().putString("status",p.getLong("sleep_synced_at",0)==0?"휴대폰 수면 일정 동기화 대기":"예약된 다음 수면 일정 없음").apply();return;}
-        if(due==p.getLong("next_wake",0))return;
+        long start=sleepStart(c,due);
+        if(due==p.getLong("next_wake",0)&&start==p.getLong("scheduled_sleep_start",0))return;
         cancelWake(c);
         AlarmManager am=c.getSystemService(AlarmManager.class);
         try{
-            p.edit().putLong("next_wake",due).putString("status","기상 예약 · "+format(due)).commit();
+            p.edit().putLong("next_wake",due).putLong("scheduled_sleep_start",start).putString("status","기상 예약 · "+format(due)+" · 측정 "+format(start)).commit();
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(due,open(c)),alarm(c,WAKE,due,PendingIntent.FLAG_UPDATE_CURRENT));
             // Schedule the analysis start even without sensor permission so failures are recorded.
-            try{am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,Math.max(now+500,sleepStart(c,due)),alarm(c,START,due,PendingIntent.FLAG_UPDATE_CURRENT));}
-            catch(RuntimeException e){p.edit().putString("status","측정 시작 예약 실패 · 정시 알람 유지").apply();}
+            try{am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,Math.max(now+500,start),alarm(c,START,due,PendingIntent.FLAG_UPDATE_CURRENT));}
+            catch(RuntimeException e){p.edit().remove("scheduled_sleep_start").putString("status","측정 시작 예약 실패 · 정시 알람 유지").apply();}
         }catch(RuntimeException e){cancelWake(c);p.edit().putString("status","센서/알람 예약 확인 필요").apply();}
     }
     static void restore(Context c){prefs(c).edit().putLong("next_wake",0).apply();batterySchedule(c);wakeSchedule(c);}
