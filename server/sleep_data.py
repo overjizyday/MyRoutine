@@ -43,10 +43,14 @@ def summarize(row,detail=False):
     minutes=[r for r in rows if r[1]=='minute']
     hrs=[float(r[6]) for r in minutes if math.isfinite(float(r[6]))]
     counts={k:sum(r[2]==k for r in minutes) for k in ('light','deep','uncertain','unknown','pre_sleep','awake')}
-    out=dict(id=row['id'],due=row['due'],measured_minutes=len(minutes),counts=counts,mean_bpm=round(sum(hrs)/len(hrs),1) if hrs else None,min_bpm=min(hrs) if hrs else None,max_bpm=max(hrs) if hrs else None,mood=row['mood'],first_at=int(rows[0][0]) if rows else None,wake_at=next((int(r[0]) for r in rows if r[1]=='wake'),None))
+    out=dict(id=row['id'],due=row['due'],measured_minutes=sum(int(r[3])>0 or int(r[5])>0 for r in minutes),counts=counts,mean_bpm=round(sum(hrs)/len(hrs),1) if hrs else None,min_bpm=min(hrs) if hrs else None,max_bpm=max(hrs) if hrs else None,mood=row['mood'],first_at=int(rows[0][0]) if rows else None,wake_at=next((int(r[0]) for r in rows if r[1]=='wake'),None))
+    out['missing_minutes']=sum(int(r[3])==0 and int(r[5])==0 for r in minutes)
+    out['recorded_minutes']=len(minutes)
+    out['phone_wake_at']=next((int(r[0]) for r in rows if r[1]=='phone'),None)
+    out['wake_at']=out['wake_at'] or out['phone_wake_at']
     out['estimated_sleep_minutes']=counts['light']+counts['deep']
     out['onset_at']=next((int(r[9].split()[-1]) for r in rows if r[1]=='onset' and r[9].split()[-1].isdigit()),None)
-    out['algorithm_version']='3' if any('v3' in r[9] for r in rows) else 'legacy'
+    out['algorithm_version']='4' if any('v4' in r[9] for r in rows) else '3' if any('v3' in r[9] for r in rows) else 'legacy'
     if detail: out['rows']=[dict(at=int(r[0]),kind=r[1],stage=r[2],motion=int(r[3]),moving=int(r[4]),heart=int(r[5]),bpm=float(r[6]) if math.isfinite(float(r[6])) else None,reason=r[9]) for r in rows]
     return out
 

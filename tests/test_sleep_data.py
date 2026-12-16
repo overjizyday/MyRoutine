@@ -3,6 +3,17 @@ from pathlib import Path
 from server.server import Store
 from server import sleep_data
 class SleepDataTest(unittest.TestCase):
+    def test_missing_and_phone_wake(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(str(Path(folder)/'db'))
+            due=1800000000000
+            raw=f'due,{due}\ntime_ms,kind,estimate,motion_samples,moving_samples,hr_samples,mean_bpm,baseline_bpm,consecutive,reason\n{due-120000},minute,unknown,0,0,0,NaN,NaN,0,v4 missing\n{due-60000},minute,pre_sleep,100,0,4,60,NaN,0,v4\n{due},phone,unknown,0,0,0,NaN,NaN,0,phone music\n'
+            sleep_data.upload(store,{'csv':raw})
+            result=sleep_data.detail(store,{'id':str(due)})
+            self.assertEqual(result['measured_minutes'],1)
+            self.assertEqual(result['missing_minutes'],1)
+            self.assertEqual(result['wake_at'],due)
+            self.assertEqual(result['algorithm_version'],'4')
     def test_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:
             s=Store(str(Path(d)/'db'))

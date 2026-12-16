@@ -2,7 +2,7 @@ package com.myroutine.watch;
 import java.util.*;
 /** Conservative actigraphy/heart-rate heuristic. Not clinical sleep staging. */
 final class SleepState {
-    static final String VERSION="3";
+    static final String VERSION="4";
     final ArrayDeque<Double> quiet=new ArrayDeque<>(),stable=new ArrayDeque<>();
     final ArrayDeque<Boolean> candidates=new ArrayDeque<>();
     double anchor=Double.NaN,baseline=Double.NaN,awakeReference=Double.NaN;
@@ -13,7 +13,7 @@ final class SleepState {
         last=at;confidence=0;
         boolean valid=samples>=60&&hearts>=3&&Double.isFinite(bpm)&&Double.isFinite(spread)&&spread<=18;
         double motion=samples>0?(double)moving/samples:1;
-        if(!valid){quiet.clear();candidates.clear();recovery=0;if(onset>0)awake=true;stage="unknown";reason="sensor quality insufficient";return;}
+        if(!valid){quiet.clear();candidates.clear();recovery=0;if(onset>0)awake=true;stage="unknown";reason="sensor quality insufficient | motion "+samples+" heart "+hearts+" spread "+spread;return;}
         boolean calm=motion<.025&&spread<=8;
         if(onset==0){
             if(!calm){quiet.clear();awakeReference=Double.isFinite(awakeReference)?awakeReference*.9+bpm*.1:bpm;}

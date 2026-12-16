@@ -87,6 +87,11 @@ jobs:
           javac -d /tmp/watch-tests android/wear/src/main/java/com/myroutine/watch/WatchRules.java android/tests/WatchRulesTest.java android/wear/src/main/java/com/myroutine/watch/SleepState.java android/tests/SleepStateTest.java
           java -cp /tmp/watch-tests com.myroutine.watch.WatchRulesTest
           java -cp /tmp/watch-tests com.myroutine.watch.SleepStateTest
+      - name: Test event-time minute aggregation
+        run: |
+          mkdir -p /tmp/bucket-tests
+          javac -d /tmp/bucket-tests android/wear/src/main/java/com/myroutine/watch/MinuteBuckets.java android/tests/MinuteBucketsTest.java
+          java -cp /tmp/bucket-tests com.myroutine.watch.MinuteBucketsTest
       - name: Test smart wake synchronization gate
         run: |
           mkdir -p /tmp/smart-wake-tests
