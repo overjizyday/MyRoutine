@@ -14,7 +14,7 @@ except ImportError:
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.29'
+VERSION = '0.13.30'
 PLAN_LIMIT = 1000
 
 class PlanConflict(ValueError):
@@ -954,11 +954,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
                 if path=='/api/github-sync': return self.respond(200,self.server.github_sync.status() if self.server.github_sync else {'enabled':False,'interval_minutes':5,'result':'never'})
+                if path=='/api/ledger/sync-info': return self.respond(200,ledger.sync_info(s))
                 if path=='/api/life/groups': return self.respond(200,{'groups':life.options(s)})
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/sleep/upload','/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans','/api/plans/preview','/api/plans/templates') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/sleep/upload','/api/ledger/upload','/api/ledger/sync','/api/calendar/import','/api/calendar/set/replace','/api/plans','/api/plans/preview','/api/plans/templates') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path in ('/api/github-sync/run','/api/github-sync/settings'):
@@ -970,6 +971,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/sleep/export': return self.respond(200,sleep_data.export_csv(s,data))
                 if path=='/api/sleep/mood': return self.respond(200,sleep_data.mood(s,data))
                 if path=='/api/sleep/delete': return self.respond(200,sleep_data.delete(s,data))
+                if path=='/api/ledger/sync': return self.respond(200,ledger.sync(s,data))
                 if path=='/api/ledger/upload': return self.respond(200,ledger.upload(s,data))
                 if path=='/api/ledger/read': return self.respond(200,ledger.read(s,data.get('period')))
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))

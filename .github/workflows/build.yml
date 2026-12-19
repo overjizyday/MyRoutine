@@ -71,7 +71,7 @@ jobs:
       - name: Test private ledger notification parser
         run: |
           mkdir -p /tmp/ledger-tests
-          javac -d /tmp/ledger-tests android/app/src/main/java/com/myroutine/app/LedgerParser.java android/tests/LedgerParserTest.java
+          javac -d /tmp/ledger-tests android/app/src/main/java/com/myroutine/app/LedgerParser.java android/app/src/main/java/com/myroutine/app/LedgerSplit.java android/tests/LedgerParserTest.java
           java -cp /tmp/ledger-tests com.myroutine.app.LedgerParserTest
       - name: Test focus policy snapshot
         run: |
