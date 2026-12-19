@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
         githubStatus=RoutineUi.label(syncCard,"상태 확인 전",13);
         githubNow=RoutineUi.button(syncCard,"지금 동기화");githubNow.setEnabled(false);githubNow.setOnClickListener(v->githubRequest("/api/github-sync/run",new JSONObject()));
         githubSettings=RoutineUi.button(syncCard,"자동 동기화 간격");githubSettings.setOnClickListener(v->editGithubInterval());
+        RoutineUi.button(root,"내일 계획 만들기").setOnClickListener(v->startActivity(new Intent(this,PlanActivity.class).putExtra("day",LocalDate.now(DeadlineDay.KST).plusDays(1).toString())));
         RoutineUi.label(root,"하루 시간표",22);
         agenda=new LinearLayout(this);agenda.setOrientation(LinearLayout.VERTICAL);root.addView(agenda);
         RoutineUi.button(root,"새로고침").setOnClickListener(v->loadAgenda());

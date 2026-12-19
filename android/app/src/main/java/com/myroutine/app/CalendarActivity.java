@@ -65,6 +65,7 @@ public class CalendarActivity extends Activity {
         detailsTitle=RoutineUi.label(root,"",19);
         details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);root.addView(details);
         openDay=RoutineUi.button(root,"이 날짜의 메인 시간표 열기");openDay.setOnClickListener(v->{if(!branch.equals("main"))return;startActivity(new Intent(this,MainActivity.class).putExtra("calendar_day",selected.toString()).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();});
+        RoutineUi.button(root,"선택 날짜 하루 계획").setOnClickListener(v->{if(branch.equals("main"))startActivity(new Intent(this,PlanActivity.class).putExtra("day",selected.toString()));else Toast.makeText(this,"Main 캘린더에서 사용할 수 있습니다.",Toast.LENGTH_SHORT).show();});
         RoutineUi.button(root,"일정 파일 가져오기 / 관리").setOnClickListener(v->startActivity(new Intent(this,BlockActivity.class)));
         RoutineUi.button(root,"새로고침").setOnClickListener(v->{if(!busy)loadBranches();});
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){

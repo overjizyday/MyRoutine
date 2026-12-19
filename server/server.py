@@ -7,14 +7,18 @@ from pathlib import Path
 from urllib.parse import urlsplit
 try:
     from .lunar import lunar_date, lunar_occurrences
-    from . import calendar_io, transit, ledger, github_sync, sleep_data
+    from . import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools
 except ImportError:
     from lunar import lunar_date, lunar_occurrences
-    import calendar_io, transit, ledger, github_sync, sleep_data
+    import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.26'
+VERSION = '0.13.27'
+PLAN_LIMIT = 1000
+
+class PlanConflict(ValueError):
+    pass
 HTML = Path(__file__).with_name('index.html')
 CALENDAR = Path(__file__).with_name('calendar.html')
 TIMETABLE = Path(__file__).with_name('timetable.html')
@@ -55,6 +59,8 @@ class Store:
                 day TEXT PRIMARY KEY, items TEXT NOT NULL, confirmed INTEGER NOT NULL,
                 updated INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS routine_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS plan_templates(
+                id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,items TEXT NOT NULL,created INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS github_commands(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS occurrence_completions(
                 key TEXT PRIMARY KEY, day TEXT NOT NULL, snapshot TEXT NOT NULL,
@@ -534,8 +540,9 @@ class Store:
             elif start is not None:
                 gaps.append(dict(start=start,end=minute)); start=None
         return len(covered),gaps
-    def draft_suggestions(self,day):
-        plan=self.plan(day); items=plan['items']; _,gaps=self.plan_coverage(day,items)
+    def draft_suggestions(self,day,items=None):
+        if items is None: items=self.plan(day)['items']
+        _,gaps=self.plan_coverage(day,items)
         required={h['id'] for h in self.habit_status(day) if h['state']=='required'}
         recommended={h['id'] for h in self.habit_status(day) if h['state']=='recommended'}
         present={i.get('habit') for i in items if i['kind']=='normal'}
@@ -550,15 +557,13 @@ class Store:
                 conflicts.append(m['title']); continue
             o=self.theme_options(m['theme'])
             item=dict(id=uuid.uuid4().hex,title=m['title'],theme=m['theme'],habit=m['habit'],start=start,end=end,kind='normal',lock=o.get('lock',False),photo=o.get('photo',False),completed=False)
-            if len(items)+len(additions)>=40: break
+            if len(items)+len(additions)>=PLAN_LIMIT: break
             additions.append(item); present.add(m['habit'])
             _,gaps=self.plan_coverage(day,items+additions)
         return dict(items=additions,conflicts=conflicts)
-    def save_plan(self,day,items,confirmed,exception=''):
-        self.plan_date(day)
-        if type(confirmed) is not bool or not isinstance(items,list) or len(items)>1000: raise ValueError('계획 형식 확인')
-        if not isinstance(exception,str) or len(exception)>200: raise ValueError('예외 사유 확인')
-        prior={i['id']:i for i in self.plan(day)['items']}
+    def clean_plan_items(self,items,prior=None):
+        if not isinstance(items,list) or len(items)>PLAN_LIMIT: raise ValueError('하루 계획 최대 %d개'%PLAN_LIMIT)
+        prior=prior or {}
         clean=[]; seen_ids=set()
         for item in items:
             if not isinstance(item,dict): raise ValueError('계획 항목 확인')
@@ -578,29 +583,54 @@ class Store:
             completed=completed or bool(prior.get(uid,{}).get('completed'))
             description=calendar_io.description_text(item.get('description',prior.get(uid,{}).get('description','')))
             clean.append(dict(description=description,title=title.strip(),start=start,end=end,kind=kind,id=uid,theme=theme,habit=habit if kind=='normal' else '',lock=lock if kind=='normal' else False,photo=photo if kind=='normal' else False,completed=completed if kind=='normal' else False))
+        clean.sort(key=lambda x:(x['start'],x['end'],x['title']))
+        return clean
+
+    @staticmethod
+    def plan_snapshot(db,day):
+        row=db.execute('SELECT * FROM daily_plans WHERE day=?',(day,)).fetchone()
+        exc=db.execute('SELECT value FROM routine_settings WHERE key=?',('plan_exception:'+day,)).fetchone()
+        exception=json.loads(exc[0]) if exc else ''
+        done={r['key'] for r in db.execute('SELECT key FROM occurrence_completions WHERE day=? AND key LIKE ?', (day,'plan:%'))}
+        # A content revision also detects multiple writes within the same second.
+        raw=[dict(row) if row else None,exception,sorted(done)]
+        revision=hashlib.sha256(json.dumps(raw,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        return row,exception,done,revision
+
+    def save_plan(self,day,items,confirmed,exception='',revision=None):
+        self.plan_date(day)
+        if type(confirmed) is not bool: raise ValueError('계획 형식 확인')
+        if not isinstance(exception,str) or len(exception)>200: raise ValueError('예외 사유 확인')
+        prior_plan=self.plan(day)
+        if revision is not None and revision!=prior_plan['revision']:
+            raise PlanConflict('다른 화면에서 계획이 변경되었습니다. 변경 내용을 확인한 후 다시 불러오세요.')
+        clean=self.clean_plan_items(items,{i['id']:i for i in prior_plan['items']})
         coverage,_=self.plan_coverage(day,clean)
         missing=[h['title'] for h in self.habit_status(day) if h['state']=='required' and not any(i['habit']==h['id'] and i['kind']=='normal' for i in clean)]
         if confirmed and not exception.strip():
             if coverage<1200: raise ValueError('최소 20시간 계획 필요 (현재 %d분)'%coverage)
             if missing: raise ValueError('필수 계획 누락: '+', '.join(missing))
-        clean.sort(key=lambda x:(x['start'],x['end'],x['title']))
         with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            # Guard the entire read/validate/write sequence, including older clients.
+            if self.plan_snapshot(db,day)[3]!=prior_plan['revision']:
+                raise PlanConflict('다른 화면에서 계획이 변경되었습니다. 변경 내용을 확인한 후 다시 불러오세요.')
             db.execute('INSERT INTO daily_plans VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET items=excluded.items,confirmed=excluded.confirmed,updated=excluded.updated',
                        (day,json.dumps(clean,ensure_ascii=False),int(confirmed),int(time.time())))
             db.execute('INSERT OR REPLACE INTO routine_settings VALUES(?,?)',('plan_exception:'+day,json.dumps(exception,ensure_ascii=False)))
     def plan(self,day):
         self.plan_date(day)
-        with self.db() as db: row=db.execute('SELECT * FROM daily_plans WHERE day=?',(day,)).fetchone()
+        with self.db() as db:
+            db.execute('BEGIN')
+            row,exception,done,revision=self.plan_snapshot(db,day)
         items=json.loads(row['items']) if row else []
         lo=int(datetime.combine(self.plan_date(day),datetime.min.time(),KST).timestamp())
-        with self.db() as db:
-            done={r['key'] for r in db.execute('SELECT key FROM occurrence_completions WHERE day=?',(day,))}
         for index,i in enumerate(items):
             i.setdefault('description','')
             i.setdefault('id',hashlib.sha256((day+':'+str(index)).encode()).hexdigest()[:32])
             if 'plan:'+i['id']+':'+str(lo) in done: i['completed']=True
         coverage,gaps=self.plan_coverage(day,items)
-        return {'day':day,'items':items,'confirmed':bool(row['confirmed']) if row else False,'updated':row['updated'] if row else 0,'coverage':coverage,'gaps':gaps,'exception':self.setting('plan_exception:'+day,'')}
+        return {'day':day,'items':items,'confirmed':bool(row['confirmed']) if row else False,'updated':row['updated'] if row else 0,'coverage':coverage,'gaps':gaps,'exception':exception,'revision':revision}
     def plan_status(self,now=None):
         now=int(time.time()) if now is None else now
         local=datetime.fromtimestamp(now,KST); today=local.date(); minute=local.hour*60+local.minute
@@ -883,6 +913,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/pending': return self.respond(200,{'events':s.pending()})
                 if path=='/api/status': s.tick(); return self.respond(200,s.status())
                 if path=='/api/plans': return self.respond(200,s.plan_status())
+                if path=='/api/plans/templates': return self.respond(200,{'templates':plan_tools.templates(s)})
                 if path=='/api/macros': return self.respond(200,{'macros':s.macros()})
                 if path=='/api/deadlines': return self.respond(200,s.deadlines())
                 if path=='/api/timetable': return self.respond(200,{'classes':s.classes(),'exceptions':[{'id':cid,'day':day} for cid,day in sorted(s.class_exceptions())]})
@@ -901,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/sleep/upload','/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/sleep/upload','/api/ledger/upload','/api/calendar/import','/api/calendar/set/replace','/api/plans','/api/plans/preview','/api/plans/templates') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path in ('/api/github-sync/run','/api/github-sync/settings'):
@@ -949,10 +980,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/habits/settings':
                     s.save_habits(data.get('settings')); return self.respond(200,{'habits':s.habit_status(data.get('day'))})
                 if path=='/api/plans':
-                    s.save_plan(data.get('day'),data.get('items'),data.get('confirmed'),data.get('exception',''))
+                    s.save_plan(data.get('day'),data.get('items'),data.get('confirmed'),data.get('exception',''),data.get('revision'))
                     return self.respond(200,s.plan(data['day']))
                 if path=='/api/plans/get': return self.respond(200,s.plan(data.get('day')))
                 if path=='/api/plans/suggest': return self.respond(200,s.draft_suggestions(data.get('day')))
+                if path=='/api/plans/preview': return self.respond(200,plan_tools.preview(s,data))
+                if path=='/api/plans/templates': return self.respond(200,plan_tools.change_template(s,data))
                 if path=='/api/deadlines':
                     did=s.save_deadline(data.get('title'),data.get('category'),data.get('course',''),data.get('due'),data.get('notes',''),data.get('offsets',[]),data.get('id'))
                     return self.respond(200 if data.get('id') else 201,{'id':did}) if did else self.respond(404,{'error':'없는 마감'})
@@ -984,6 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')
                     ok=s.acknowledge(data['id']); return self.respond(200 if ok else 404,{'ok':ok})
             return self.respond(404,{'error':'없는 경로'})
+        except PlanConflict as e: return self.respond(409,{'error':str(e)})
         except (ValueError,TypeError,OverflowError,UnicodeError,KeyError,AttributeError) as e: return self.respond(400,{'error':str(e)})
         except transit.TransitError as e: return self.respond(503,{'error':str(e)})
         except sqlite3.Error: return self.respond(503,{'error':'DB 오류; 재시도 필요'})

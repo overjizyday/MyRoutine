@@ -29,7 +29,7 @@ def snapshot(store):
     with store.db() as db:
         days=[r['day'] for r in db.execute('SELECT day FROM daily_plans ORDER BY day')]
     return dict(format='myroutine-calendar',version=1,timezone='Asia/Seoul',blocks=blocks(store),themes=store.themes(),
-                plans=[store.plan(d) for d in days],classes=store.classes(),
+                plans=[{k:v for k,v in store.plan(d).items() if k!='revision'} for d in days],classes=store.classes(),
                 class_exceptions=[dict(id=i,day=d) for i,d in sorted(store.class_exceptions())])
 def escape(s):
     return str(s).replace('\\','\\\\').replace('\r\n','\n').replace('\r','\n').replace('\n','\\n').replace(';','\\;').replace(',','\\,')

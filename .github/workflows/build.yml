@@ -20,6 +20,8 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Test web description controls
         run: node tests/web_description_test.js
+      - name: Test web plan editor
+        run: node tests/web_plan_test.js
       - name: Check browser script syntax
         run: |
           python - <<'PY'
