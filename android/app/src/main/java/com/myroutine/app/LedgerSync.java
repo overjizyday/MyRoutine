@@ -25,12 +25,12 @@ final class LedgerSync {
     }
     private static void sync(Context c){
         SharedPreferences p=prefs(c),cfg=c.getSharedPreferences("config",Context.MODE_PRIVATE);
-        String identity=DeadlineCache.identity(c),base=cfg.getString("address",""),token=cfg.getString("token","");
+        String base=cfg.getString("address",""),token=cfg.getString("token",""),identity=DeadlineCache.fingerprint(base,token);
         if(base.isEmpty()||token.isEmpty()){p.edit().putString("sync_status","서버 주소·인증 확인 필요").apply();return;}
         try{
             LedgerStore store=LedgerStore.get(c);
             long now=System.currentTimeMillis();
-            if(identity.equals(p.getString("sync_identity",""))&&store.revision()==p.getLong("sync_ack",-1)&&now-p.getLong("sync_poll",0)<60000)return;
+            if(identity.equals(p.getString("sync_identity",""))&&store.revision()==p.getLong("sync_ack",-1)&&now>=p.getLong("sync_poll",0)&&now-p.getLong("sync_poll",0)<60000)return;
             JSONObject info=Api.request(c,base,token,"/api/ledger/sync-info",null);
             String sid=info.getString("server_id"),previous=p.getString("sync_server_id","");
             if(info.optInt("protocol")!=2||sid.isEmpty())throw new IllegalStateException("protocol");
@@ -58,7 +58,7 @@ final class LedgerSync {
         nm.createNotificationChannel(new NotificationChannel("ledger-payment","결제 분류",NotificationManager.IMPORTANCE_HIGH));
         if(nm.getNotificationChannel("ledger-payment").getImportance()==NotificationManager.IMPORTANCE_NONE)return;
         int code=10000+(int)(id%1000000000L);
-        PendingIntent open=PendingIntent.getActivity(c,code,new Intent(c,LedgerActivity.class).setData(android.net.Uri.parse("myroutine://ledger/"+id)).putExtra("ledger_id",id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open=PendingIntent.getActivity(c,code,new Intent(c,LedgerActivity.class).setData(android.net.Uri.parse("myroutine://ledger/"+id)).putExtra("ledger_id",id).putExtra("ledger_uid",row.uid).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         nm.notify(code,new Notification.Builder(c,"ledger-payment").setSmallIcon(R.drawable.ic_bell).setContentTitle("새 거래 분류").setContentText("눌러 거래를 확인하고 분류하세요.").setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build());
     }
     static void reminder(Context c){

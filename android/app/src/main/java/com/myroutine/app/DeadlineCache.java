@@ -8,7 +8,7 @@ import java.security.MessageDigest;
 final class DeadlineCache {
     static final String PREFS="deadline_display";
     static SharedPreferences prefs(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);}
-    private static String fingerprint(String base,String key){
+    static String fingerprint(String base,String key){
         try{
             byte[] hash=MessageDigest.getInstance("SHA-256").digest((base+"\n"+key).getBytes(StandardCharsets.UTF_8));
             StringBuilder b=new StringBuilder();for(byte v:hash)b.append(String.format(java.util.Locale.ROOT,"%02x",v&255));return b.toString();

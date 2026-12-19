@@ -131,7 +131,7 @@ public class LedgerActivity extends Activity {
             }catch(RuntimeException e){Toast.makeText(this,"금액, 날짜, 분류 및 미분류 설명을 확인하세요.",Toast.LENGTH_LONG).show();}
         });});dialog.show();
     }
-    private void openPayment(Intent intent){long id=intent.getLongExtra("ledger_id",0);if(id>0){intent.removeExtra("ledger_id");LedgerStore.Row r=store.find(id);if(r!=null&&!r.reviewed)main.post(()->edit(r));}}
+    private void openPayment(Intent intent){long id=intent.getLongExtra("ledger_id",0);if(id>0){intent.removeExtra("ledger_id");LedgerStore.Row r=store.find(id);if(r!=null&&r.uid.equals(intent.getStringExtra("ledger_uid"))&&!r.reviewed)main.post(()->edit(r));}}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);openPayment(intent);}
     private void paymentApps(){
         android.content.pm.PackageManager pm=getPackageManager();
@@ -180,17 +180,18 @@ public class LedgerActivity extends Activity {
                 }
                 JSONObject split=new JSONObject().put("total",whole).put("payer",who).put("mode",type).put("shares",parts);
                 long at=LocalDateTime.parse(date.getText().toString().trim(),format).atZone(KST).toInstant().toEpochMilli();String cat=category.getSelectedItem().toString();if("미분류".equals(cat))cat="기타";
+                if(row!=null){LedgerStore.Row active=store.find(row.id);if(active==null||!active.uid.equals(row.uid)||active.modified!=row.modified)throw new IllegalArgumentException("거래가 변경되었습니다. 다시 열어주세요.");}
                 store.saveSettlement(row==null?0:row.id,at,title.getText().toString().trim(),cat,split);month=YearMonth.from(Instant.ofEpochMilli(at).atZone(KST));LedgerSync.request(this);dialog.dismiss();render();
             }catch(Exception ex){Toast.makeText(this,ex instanceof IllegalArgumentException&&ex.getMessage()!=null?ex.getMessage():"금액, 참여자, 날짜 확인",Toast.LENGTH_LONG).show();}
         });});dialog.show();
     }
     private void settlementStatus(LedgerStore.Row row){
         JSONObject split=row.settlement;JSONArray shares=split.optJSONArray("shares");int payer=split.optInt("payer");
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);int p=RoutineUi.dp(this,16);root.setPadding(p,p,p,p);
+        ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);int p=RoutineUi.dp(this,16);root.setPadding(p,p,p,p);scroll.addView(root);
         RoutineUi.label(root,"전체 "+won(split.optLong("total"))+" · 결제자 "+shares.optJSONObject(payer).optString("name"),16);
-        for(int i=0;i<shares.length();i++){JSONObject r=shares.optJSONObject(i);final int index=i;CheckBox checked=new CheckBox(this);checked.setText(r.optString("name")+" · "+won(r.optLong("share"))+(i==payer?" · 결제자":""));checked.setChecked(r.optBoolean("settled"));checked.setEnabled(payer==0?i!=0:i==0);RoutineUi.append(root,checked,4,4);checked.setOnCheckedChangeListener((v,paid)->{try{store.settled(row.id,index,paid);LedgerSync.request(this);render();}catch(JSONException ex){Toast.makeText(this,"정산 저장 실패",Toast.LENGTH_SHORT).show();}});}
+        for(int i=0;i<shares.length();i++){JSONObject r=shares.optJSONObject(i);final int index=i;CheckBox checked=new CheckBox(this);checked.setText(r.optString("name")+" · "+won(r.optLong("share"))+(i==payer?" · 결제자":""));checked.setChecked(r.optBoolean("settled"));checked.setEnabled(payer==0?i!=0:i==0);RoutineUi.append(root,checked,4,4);checked.setOnCheckedChangeListener((v,paid)->{try{LedgerStore.Row active=store.find(row.id);if(active==null||!active.uid.equals(row.uid)||active.settlement==null)throw new JSONException("거래 변경");store.settled(row.id,index,paid);LedgerSync.request(this);render();}catch(JSONException ex){Toast.makeText(this,"정산 저장 실패",Toast.LENGTH_SHORT).show();}});}
         RoutineUi.label(root,"정산 완료 표시는 송금 기록을 만들지 않습니다. 실제 정산 입출금은 정산 카테고리로 기록하세요.",13);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("정산 현황").setView(root).setNegativeButton("닫기",null).setPositiveButton("분할 수정",(d,w)->splitEdit(store.find(row.id))).setNeutralButton("정산 해제",(d,w)->new AlertDialog.Builder(this).setMessage(row.amount==0?"결제하지 않은 이 공동 지출 기록을 삭제합니다.":"정산 정보만 제거하고 실제 거래는 유지합니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{store.removeSettlement(row.id);LedgerSync.request(this);render();}).show()).create();dialog.show();dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("정산 현황").setView(scroll).setNegativeButton("닫기",null).setPositiveButton("분할 수정",(d,w)->splitEdit(store.find(row.id))).setNeutralButton("정산 해제",(d,w)->new AlertDialog.Builder(this).setMessage(row.amount==0?"결제하지 않은 이 공동 지출 기록을 삭제합니다.":"정산 정보만 제거하고 실제 거래는 유지합니다.").setNegativeButton("취소",null).setPositiveButton("해제",(a,b)->{store.removeSettlement(row.id);LedgerSync.request(this);render();}).show()).create();dialog.show();dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
     private void fixedDialog(){
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);scroll.addView(root);int p=RoutineUi.dp(this,16);root.setPadding(p,p,p,p);
