@@ -42,4 +42,18 @@ final class LedgerParser {
             return new Entry(t.group(1),merchant,amount,best);
         }catch(RuntimeException e){return null;}
     }
+
+    // Only explicit approved-payment layouts from a user-selected app.
+    static Entry parsePayment(String title,String body,long posted){
+        if(title==null||body==null||title.length()>100||body.length()>1024||posted<=0||posted>4102444800000L)return null;
+        String all=title+"\n"+body;
+        if(Pattern.compile("취소|실패|거절|인증|환불|승인번호|잔액|예정|누적").matcher(all).find())return null;
+        if(!Pattern.compile("^(?:카드 |결제 )?승인(?: 완료)?$|^결제 승인 완료$").matcher(title.trim()).matches())return null;
+        Matcher amount=Pattern.compile("(?m)^\\s*(?:결제금액|승인금액|금액)\\s*[:：]\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)\\s*원\\s*$").matcher(body);
+        Matcher merchant=Pattern.compile("(?m)^\\s*(?:가맹점|사용처|결제처)\\s*[:：]\\s*([^\\r\\n]{1,120})\\s*$").matcher(body);
+        if(!amount.find()||!merchant.find())return null;
+        try{long value=Long.parseLong(amount.group(1).replace(",",""));String name=safeMerchant(merchant.group(1));if(amount.find()||merchant.find()||name.isEmpty()||value<=0||value>MAX_AMOUNT)return null;
+            return new Entry("출금",name,value,posted);
+        }catch(RuntimeException e){return null;}
+    }
 }

@@ -72,7 +72,7 @@ public class AppSettingsActivity extends Activity {
             if(!granted(Manifest.permission.ACCESS_FINE_LOCATION)){toast("정확한 위치를 먼저 허용하세요.");requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},LOCATION);return;}
             toast("권한 → 위치 → 항상 허용을 선택하세요.");appDetails();
         });
-        row("알림 접근","가계부 자동 기록 (선택) · 다른 앱 알림 접근 권한",()->LedgerListener.granted(this),()->true,()->new AlertDialog.Builder(this).setTitle("알림 접근 설정").setMessage("Android 알림 접근은 다른 앱의 알림도 읽을 수 있는 권한입니다. MyRoutine은 자동 기록 기능에서 슈퍼SOL 입출금 알림만 처리합니다. 시스템 설정을 열까요?").setNegativeButton("취소",null).setPositiveButton("설정 열기",(d,w)->open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).show());
+        row("알림 접근","가계부 자동 기록 (선택) · 다른 앱 알림 접근 권한",()->LedgerListener.granted(this),()->true,()->new AlertDialog.Builder(this).setTitle("알림 접근 설정").setMessage("Android 알림 접근은 다른 앱의 알림도 읽을 수 있는 권한입니다. MyRoutine은 자동 기록 기능에서 슈퍼SOL 및 직접 선택한 결제 앱의 지원 알림만 처리합니다. 선택하지 않은 앱의 알림은 처리하지 않습니다. 시스템 설정을 열까요?").setNegativeButton("취소",null).setPositiveButton("설정 열기",(d,w)->open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).show());
         row("카메라","일정 완료 사진 첨부 (선택)",()->granted(Manifest.permission.CAMERA),()->true,()->{if(granted(Manifest.permission.CAMERA))appDetails();else requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA);});
         RoutineUi.button(permissions,"시스템 앱 설정 / 권한 관리").setOnClickListener(v->appDetails());
         RoutineUi.label(permissions,"워치 권한(심박 센서 등)은 별도 기기 권한이므로 MyRoutine Watch에서 설정하세요.",13);
