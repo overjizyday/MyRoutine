@@ -7,14 +7,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 try:
     from .lunar import lunar_date, lunar_occurrences
-    from . import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life, sports
+    from . import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life, sports, recurrence
 except ImportError:
     from lunar import lunar_date, lunar_occurrences
-    import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life, sports
+    import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life, sports, recurrence
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.31'
+VERSION = '0.13.32'
 PLAN_LIMIT = 1000
 
 class PlanConflict(ValueError):
@@ -90,6 +90,11 @@ class Store:
             for col in ('range_first','range_last','description','routine_group'):
                 if col not in {r[1] for r in db.execute('PRAGMA table_info(time_blocks)')}:
                     db.execute("ALTER TABLE time_blocks ADD COLUMN "+col+" TEXT NOT NULL DEFAULT ''")
+            for col,decl in [('skip_starts',"TEXT NOT NULL DEFAULT '{}'"),('repeat_until','INTEGER NOT NULL DEFAULT 0')]:
+                if col not in {r[1] for r in db.execute('PRAGMA table_info(time_blocks)')}:
+                    db.execute('ALTER TABLE time_blocks ADD COLUMN '+col+' '+decl)
+            if 'replacement_id' not in {r[1] for r in db.execute('PRAGMA table_info(class_exceptions)')}:
+                db.execute("ALTER TABLE class_exceptions ADD COLUMN replacement_id TEXT NOT NULL DEFAULT ''")
             # One-way, idempotent migration; keep original rows, notes, offsets and completed history.
             legacy=db.execute('SELECT * FROM deadlines WHERE done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)').fetchall()
             for old in legacy:
@@ -123,7 +128,7 @@ class Store:
         sid=uuid.uuid4().hex
         with self.db() as db: db.execute('INSERT INTO schedules VALUES(?,?,?,?,?,1)',(sid,title.strip(),body,due,period))
         return sid
-    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False, dday=None, dday_days=None, lunar_month=None, lunar_day=None, lunar_leap=None, range_first=None, range_last=None, description=None, routine_group=None):
+    def save_block(self, theme, title, start_at, duration, repeat, priority=0, block_id=None, lock=None, photo=None, all_day=False, dday=None, dday_days=None, lunar_month=None, lunar_day=None, lunar_leap=None, range_first=None, range_last=None, description=None, routine_group=None, skip_starts=None, repeat_until=None):
         if not isinstance(theme,str) or not theme.strip() or len(theme)>40: raise ValueError('테마는 1~40자')
         if not isinstance(title,str) or not title.strip() or len(title)>100: raise ValueError('제목은 1~100자')
         if type(start_at) is not int or not 0<=start_at<=4102444800: raise ValueError('잘못된 시작 시간')
@@ -141,11 +146,14 @@ class Store:
         if type(priority) is not int or not 0<=priority<=9: raise ValueError('우선순위는 0~9')
         if block_id is not None and not isinstance(block_id,str): raise ValueError('id 필요')
         with self.db() as db:
-            prior_range=db.execute('SELECT range_first,range_last,description,routine_group FROM time_blocks WHERE id=?',(block_id,)).fetchone()
+            prior_range=db.execute('SELECT * FROM time_blocks WHERE id=?',(block_id,)).fetchone()
             range_first=range_first if range_first is not None else prior_range['range_first'] if prior_range else ''
             range_last=range_last if range_last is not None else prior_range['range_last'] if prior_range else ''
             description=calendar_io.description_text(description if description is not None else prior_range['description'] if prior_range else '')
             routine_group=life.group_id(routine_group if routine_group is not None else prior_range['routine_group'] if prior_range else '')
+            if prior_range and recurrence.skipped(prior_range) and (start_at!=prior_range['start_at'] or repeat!=prior_range['repeat'] or int(all_day)!=prior_range['all_day'] or range_first!=prior_range['range_first'] or range_last!=prior_range['range_last']):
+                raise ValueError('회차 예외를 먼저 취소한 후 반복 규칙을 수정하세요.')
+            skip_starts,repeat_until=recurrence.normalize(skip_starts if skip_starts is not None else prior_range['skip_starts'] if prior_range else {},repeat_until if repeat_until is not None else prior_range['repeat_until'] if prior_range else 0,repeat,all_day)
             if range_first:self.plan_date(range_first)
             if range_last:self.plan_date(range_last)
             if range_first and range_last and range_first>range_last:raise ValueError('반복 적용 기간 확인')
@@ -171,9 +179,12 @@ class Store:
                 changed=db.execute('UPDATE time_blocks SET theme=?,title=?,start_at=?,duration=?,repeat=?,priority=?,lock=?,photo=?,all_day=?,dday=?,dday_days=?,lunar_month=?,lunar_day=?,lunar_leap=?,range_first=?,range_last=?,description=?,routine_group=? WHERE id=?',(theme.strip(),title.strip(),start_at,duration,repeat,priority,lock,int(bool(photo)),int(all_day),int(dday),dday_days,lunar_month,lunar_day,int(lunar_leap),range_first,range_last,description,routine_group,block_id)).rowcount
                 if not changed: return None
                 db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
+            db.execute('UPDATE time_blocks SET skip_starts=?,repeat_until=? WHERE id=?',(skip_starts,repeat_until,block_id))
         return block_id
     def delete_block(self,block_id):
         with self.db() as db:
+            old=db.execute('SELECT * FROM time_blocks WHERE id=?',(block_id,)).fetchone()
+            if old and any(recurrence.skipped(old).values()):raise ValueError('수정된 회차 예외를 먼저 취소하세요.')
             db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('block:'+block_id,))
             return db.execute('DELETE FROM time_blocks WHERE id=?',(block_id,)).rowcount>0
     def save_class(self, title, theme, first_date, last_date, days, start_min, end_min, priority=0, class_id=None, professor=None, location=None, memo=None):
@@ -202,6 +213,10 @@ class Store:
             if not isinstance(value,str) or len(value)>limit: raise ValueError('수업 정보 길이 확인')
         values=(title.strip(),theme.strip(),first_date,last_date,days,start_min,end_min,priority,professor.strip(),location.strip(),memo)
         with self.db() as db:
+            if class_id is not None and db.execute("SELECT 1 FROM class_exceptions WHERE class_id=? AND replacement_id<>''",(class_id,)).fetchone():
+                old=db.execute('SELECT * FROM timetable WHERE id=?',(class_id,)).fetchone()
+                if old and (first_date,last_date,days,start_min)!=(old['first_date'],old['last_date'],old['days'],old['start_min']):
+                    raise ValueError('변경 회차 예외를 먼저 취소하세요.')
             if class_id is None:
                 class_id=uuid.uuid4().hex
                 db.execute('INSERT INTO timetable(id,title,theme,first_date,last_date,days,start_min,end_min,priority,professor,location,memo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(class_id,*values))
@@ -212,6 +227,7 @@ class Store:
         return class_id
     def delete_class(self,class_id):
         with self.db() as db:
+            if db.execute("SELECT 1 FROM class_exceptions WHERE class_id=? AND replacement_id<>''",(class_id,)).fetchone():raise ValueError('수정된 회차 예외를 먼저 취소하세요.')
             db.execute('DELETE FROM class_exceptions WHERE class_id=?',(class_id,))
             db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL',('class:'+class_id,))
             return db.execute('DELETE FROM timetable WHERE id=?',(class_id,)).rowcount>0
@@ -287,22 +303,27 @@ class Store:
         with self.db() as db:
             if not db.execute('SELECT 1 FROM timetable WHERE id=?',(cid,)).fetchone(): raise ValueError('없는 수업')
             if skip:
-                db.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(cid,day))
+                db.execute('INSERT OR IGNORE INTO class_exceptions(class_id,day) VALUES(?,?)',(cid,day))
                 lo=int(datetime.combine(date.fromisoformat(day),datetime.min.time(),KST).timestamp())
                 db.execute('DELETE FROM deliveries WHERE schedule_id=? AND ack IS NULL AND due>=? AND due<?',('class:'+cid,lo,lo+86400))
-            else: db.execute('DELETE FROM class_exceptions WHERE class_id=? AND day=?',(cid,day))
+            else:
+                linked=db.execute('SELECT replacement_id FROM class_exceptions WHERE class_id=? AND day=?',(cid,day)).fetchone()
+                if linked and linked[0]:raise ValueError('수정된 회차는 캘린더의 회차 예외 취소를 이용하세요.')
+                db.execute('DELETE FROM class_exceptions WHERE class_id=? AND day=?',(cid,day))
     @staticmethod
-    def block_starts(b, lo, hi):
+    def block_starts(b, lo, hi, include_skipped=False):
         if b['all_day']: return
         first,last=calendar_io.block_bounds(b);lo=max(lo,first);hi=min(hi,last)
         start=b['start_at']; repeat=b['repeat']
+        if recurrence.cutoff(b):hi=min(hi,recurrence.cutoff(b))
+        exceptions=recurrence.skipped(b)
         if repeat=='once':
             if lo<=start<hi: yield start
             return
         step=604800 if repeat=='weekly' else 86400
         start+=max(0,(lo-start+step-1)//step)*step
         while start<hi:
-            if repeat!='weekdays' or datetime.fromtimestamp(start,KST).weekday()<5: yield start
+            if (repeat!='weekdays' or datetime.fromtimestamp(start,KST).weekday()<5) and (include_skipped or str(start) not in exceptions): yield start
             start+=step
     def agenda(self, day, include_finished=False):
         d=self.plan_date(day)
@@ -328,12 +349,12 @@ class Store:
                     if any(begin<=d<begin+timedelta(days=b['duration']//86400) for begin in begins):
                         add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=bool(b['dday']),description=b['description'],routine_group=b['routine_group'])
                     continue
-                for start in self.block_starts(b,lo-b['duration']+1,hi):
-                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=None if b['lock'] is None else bool(b['lock']),photo=bool(b['photo']),description=b['description'],routine_group=b['routine_group'])
+                for start in self.block_starts(b,lo-b['duration']+1,hi,include_skipped=True):
+                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=None if b['lock'] is None else bool(b['lock']),photo=bool(b['photo']),description=b['description'],routine_group=b['routine_group'],recurring=b['repeat']!='once',skipped=str(start) in recurrence.skipped(b))
             for c in db.execute('SELECT * FROM timetable'):
                 if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
                     skipped=bool(db.execute('SELECT 1 FROM class_exceptions WHERE class_id=? AND day=?',(c['id'],day)).fetchone())
-                    add('class',c['id'],c['title'],'공부 / 수업',lo+c['start_min']*60,lo+c['end_min']*60,professor=c['professor'],location=c['location'],memo=c['memo'],skipped=skipped)
+                    add('class',c['id'],c['title'],'공부 / 수업',lo+c['start_min']*60,lo+c['end_min']*60,professor=c['professor'],location=c['location'],memo=c['memo'],skipped=skipped,recurring=c['last_date']>c['first_date'] or skipped)
             for item in db.execute('SELECT * FROM deadlines WHERE due>=? AND due<? AND done=0 AND id NOT IN (SELECT id FROM migrated_deadlines)',(lo,hi)):
                 add('deadline',item['id'],item['title'],'마감',item['due'],item['due'])
             for item in db.execute('SELECT * FROM schedules WHERE active=1'):
@@ -381,6 +402,7 @@ class Store:
         day=row.get('plan_day',day)
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            recurrence.ensure_current(self,db,row)
             if db.execute('SELECT 1 FROM occurrence_completions WHERE key=?',(key,)).fetchone():
                 raise ValueError('이미 완료된 일정입니다')
             if status=='unrecorded':
@@ -404,6 +426,7 @@ class Store:
         if row['source']=='plan':day=row.get('plan_day',day)
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            recurrence.ensure_current(self,db,row)
             db.execute('INSERT OR IGNORE INTO occurrence_completions(key,day,snapshot,completed_at,requires_photo) VALUES(?,?,?,?,?)',
                        (key,day,json.dumps(row,ensure_ascii=False),stamp,int(requires)))
             if row['source']=='plan' and not row.get('set_id'):
@@ -454,7 +477,7 @@ class Store:
                 while datetime.fromtimestamp(start,KST).weekday()>=5:
                     start-=86400
                 if start<block['start_at']: return None
-        return start if first<=start<=now<min(last,start+block['duration']) else None
+        return start if first<=start<=now<min(last,start+block['duration']) and recurrence.allowed(block,start) else None
     @staticmethod
     def plan_date(day):
         if not isinstance(day,str): raise ValueError('날짜 필요')
@@ -963,7 +986,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
             if method=='POST':
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/sleep/upload','/api/ledger/upload','/api/ledger/sync','/api/calendar/import','/api/calendar/set/replace','/api/plans','/api/plans/preview','/api/plans/templates') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
+                if not 0<n<=(16*1024*1024+4096 if path=='/api/completion/photo' else 8*1024*1024 if path in ('/api/sleep/upload','/api/ledger/upload','/api/ledger/sync','/api/calendar/import','/api/calendar/set/replace','/api/plans','/api/plans/preview','/api/plans/templates') else 256*1024 if path in ('/api/blocks','/api/calendar/set','/api/calendar/set/move','/api/calendar/item','/api/calendar/recurrence') else 65536): return self.respond(400,{'error':'잘못된 요청 크기'})
                 data=json.loads(self.rfile.read(n))
                 if not isinstance(data,dict): raise ValueError('JSON 객체 필요')
                 if path in ('/api/github-sync/run','/api/github-sync/settings'):
@@ -981,6 +1004,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/commute/query': return self.respond(200,transit.query(s,data))
                 if path=='/api/calendar/export': return self.respond(200,calendar_io.export_calendar(s,data.get('format','json'),data.get('branch','main')))
                 if path=='/api/calendar/import': return self.respond(201,calendar_io.stage_calendar(s,data.get('format'),data.get('content'),data.get('name','가져온 일정')))
+                if path=='/api/calendar/recurrence': return self.respond(200,recurrence.change(s,data))
                 if path=='/api/calendar/item': return self.respond(200,calendar_io.calendar_item(s,data))
                 if path=='/api/calendar/detail': return self.respond(200,calendar_io.calendar_detail(s,data.get('branch','main'),data.get('day'),data.get('source'),data.get('id'),data.get('start')))
                 if path=='/api/calendar/range': return self.respond(200,calendar_io.calendar_range(s,data.get('branch','main'),data.get('start'),data.get('days')))

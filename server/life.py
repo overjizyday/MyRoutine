@@ -29,6 +29,9 @@ def init(db):
     CREATE TABLE IF NOT EXISTS life_logs(item_id TEXT NOT NULL,day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('done','skipped')),PRIMARY KEY(item_id,day));
     CREATE TABLE IF NOT EXISTS life_tasks(id TEXT PRIMARY KEY,title TEXT NOT NULL,day TEXT NOT NULL,done INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0);
     """)
+    db.execute("CREATE TABLE IF NOT EXISTS life_task_moves(seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, from_day TEXT NOT NULL, to_day TEXT NOT NULL, moved_at INTEGER NOT NULL)")
+    if 'revision' not in {r[1] for r in db.execute('PRAGMA table_info(life_tasks)')}:
+        db.execute('ALTER TABLE life_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
     # Existing item start dates were not recorded before v0.13.29. Do not invent
     # overdue entries before the first known log (or today's migration date).
     if 'created_day' not in {r[1] for r in db.execute('PRAGMA table_info(life_items)')}:
@@ -121,24 +124,47 @@ def change(store,path,data):
                 db.execute('UPDATE life_items SET created_day=MIN(created_day,?) WHERE id=?',(day,uid))
             else:raise ValueError('완료 상태 확인')
         elif path=='task':
-            if action=='archive':
-                active(db,'life_tasks',uid);db.execute('UPDATE life_tasks SET archived=1 WHERE id=?',(uid,))
-            elif action=='done':
+            db.execute('BEGIN IMMEDIATE')
+            def task(uid, revision=None):
                 active(db,'life_tasks',uid)
+                r=db.execute('SELECT * FROM life_tasks WHERE id=?',(uid,)).fetchone()
+                if revision is not None and (type(revision) is not int or revision!=r['revision']):
+                    raise ValueError('다른 곳에서 변경된 할 일입니다. 새로고침하세요.')
+                return r
+            def move(r,target):
+                if r['day']!=target:
+                    db.execute('INSERT INTO life_task_moves(task_id,from_day,to_day,moved_at) VALUES(?,?,?,?)',(r['id'],r['day'],target,int(datetime.now(timezone.utc).timestamp())))
+            if action=='rollover':
+                target=data.get('target_day');store.plan_date(target)
+                items=data.get('items')
+                if not isinstance(items,list) or not 1<=len(items)<=200:raise ValueError('선택한 할 일은 1~200개')
+                seen=set();rows=[]
+                for x in items:
+                    if not isinstance(x,dict) or not isinstance(x.get('id'),str) or x['id'] in seen or type(x.get('revision')) is not int:raise ValueError('할 일 선택 확인')
+                    seen.add(x['id']);r=task(x['id'],x['revision'])
+                    if r['done'] or r['day']>day or target<=r['day']:raise ValueError('미완료 할 일만 원래 날짜보다 이후로 이월할 수 있습니다.')
+                    rows.append(r)
+                for r in rows:
+                    move(r,target)
+                    db.execute('UPDATE life_tasks SET day=?,revision=revision+1 WHERE id=?',(target,r['id']))
+            elif action=='archive':
+                task(uid,data.get('revision'));db.execute('UPDATE life_tasks SET archived=1,revision=revision+1 WHERE id=?',(uid,))
+            elif action=='done':
+                task(uid,data.get('revision'))
                 if type(data.get('done')) is not bool:raise ValueError('완료 여부 확인')
-                db.execute('UPDATE life_tasks SET done=? WHERE id=?',(data['done'],uid))
+                db.execute('UPDATE life_tasks SET done=?,revision=revision+1 WHERE id=?',(data['done'],uid))
             elif action=='save':
                 title=name(data.get('title')); target=data.get('target_day',day);store.plan_date(target)
                 if uid:
-                    active(db,'life_tasks',uid);db.execute('UPDATE life_tasks SET title=?,day=? WHERE id=?',(title,target,uid))
-                else:db.execute('INSERT INTO life_tasks VALUES(?,?,?,0,0)',(uuid.uuid4().hex,title,target))
+                    r=task(uid,data.get('revision'));move(r,target);db.execute('UPDATE life_tasks SET title=?,day=?,revision=revision+1 WHERE id=?',(title,target,uid))
+                else:db.execute('INSERT INTO life_tasks(id,title,day,done,archived) VALUES(?,?,?,0,0)',(uuid.uuid4().hex,title,target))
             else:raise ValueError('할 일 작업 확인')
     return read(store,day)
 
 def read(store,day):
     store.plan_date(day)
     with store.db() as db:
-        tasks=[dict(id=r['id'],title=r['title'],day=r['day'],done=bool(r['done'])) for r in db.execute('SELECT * FROM life_tasks WHERE archived=0 AND (day=? OR (day<? AND done=0)) ORDER BY day,rowid',(day,day))]
+        tasks=[dict(id=r['id'],title=r['title'],day=r['day'],done=bool(r['done']),revision=r['revision'],original_day=r['original_day'] or r['day'],move_count=r['move_count']) for r in db.execute('''SELECT t.*,(SELECT from_day FROM life_task_moves WHERE task_id=t.id ORDER BY seq LIMIT 1) original_day,(SELECT COUNT(*) FROM life_task_moves WHERE task_id=t.id) move_count FROM life_tasks t WHERE archived=0 AND (day=? OR (day<? AND done=0)) ORDER BY day,rowid''',(day,day))]
     return dict(day=day,groups=groups(store,day),tasks=tasks)
 
 

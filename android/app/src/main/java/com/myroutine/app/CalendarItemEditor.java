@@ -17,6 +17,20 @@ final class CalendarItemEditor {
         return s.equals("block")||s.equals("class")||s.equals("plan")&&x.has("plan_day");
     }
     static void open(Activity a, ExecutorService worker, SharedPreferences prefs,String branch,JSONObject row,Runnable refresh){
+        if(branch.equals("main")&&!row.has("set_id")&&row.optBoolean("recurring")){
+            if(row.optBoolean("skipped")){
+                occurrence(a,worker,prefs,row,"restore","one",refresh);return;
+            }
+            if(!row.optBoolean("completed")){
+                new AlertDialog.Builder(a).setTitle("반복 일정 수정 범위").setItems(new String[]{"이번 회차만 수정","이후 모든 회차 수정","이번 회차 건너뛰기","반복 전체 수정 / 삭제"},(d,i)->{
+                    if(i==3)openOriginal(a,worker,prefs,branch,row,refresh);
+                    else occurrence(a,worker,prefs,row,i==2?"skip":"save",i==1?"future":"one",refresh);
+                }).setNegativeButton("취소",null).show();return;
+            }
+        }
+        openOriginal(a,worker,prefs,branch,row,refresh);
+    }
+    private static void openOriginal(Activity a, ExecutorService worker, SharedPreferences prefs,String branch,JSONObject row,Runnable refresh){
         String base=prefs.getString("address",""),token=prefs.getString("token","");
         JSONObject req=new JSONObject();
         try{req.put("branch",branch).put("source",row.getString("source")).put("id",row.getString("id"));
@@ -30,6 +44,48 @@ final class CalendarItemEditor {
             a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;progress.dismiss();
                 if(out==null){toast(a,"일정 조회 실패: "+err);return;}
                 show(a,worker,prefs,base,token,req,out,refresh);
+            });
+        });
+    }
+    private static void occurrence(Activity a,ExecutorService worker,SharedPreferences prefs,JSONObject row,String action,String scope,Runnable refresh){
+        String base=prefs.getString("address",""),token=prefs.getString("token","");
+        final JSONObject ref;
+        try{ref=new JSONObject().put("source",row.getString("source")).put("id",row.getString("id")).put("start",row.getLong("start")).put("scope",scope);}
+        catch(JSONException e){toast(a,e.getMessage());return;}
+        ProgressDialog progress=ProgressDialog.show(a,"","회차 조회 중…",true,false);
+        worker.execute(()->{
+            JSONObject out=null;String error="";try{out=Api.request(a,base,token,"/api/calendar/recurrence",ref);}catch(Exception e){error=e.getMessage();}
+            JSONObject result=out;String err=error;a.runOnUiThread(()->{
+                if(a.isFinishing()||a.isDestroyed())return;progress.dismiss();
+                if(result==null){toast(a,"조회 실패: "+err);return;}
+                if(result.optBoolean("recorded")){toast(a,"완료 또는 수행 기록이 있는 회차는 변경할 수 없습니다.");return;}
+                if(!action.equals("save")){
+                    new AlertDialog.Builder(a).setTitle(action.equals("skip")?"이번 회차 건너뛰기":"회차 예외 취소")
+                        .setMessage(action.equals("skip")?"이번 회차만 건너뜁니다. 다른 회차는 유지됩니다.":"원래 일정을 복원합니다. 수정한 별도 회차는 삭제됩니다.")
+                        .setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->sendOccurrence(a,worker,prefs,base,token,ref,result,action,null,null,refresh)).show();return;
+                }
+                JSONObject item=result.optJSONObject("item");if(item==null){toast(a,"회차 없음");return;}
+                LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);int pad=RoutineUi.dp(a,16);form.setPadding(pad,pad,pad,pad);
+                RoutineUi.label(form,scope.equals("one")?"다른 회차는 변하지 않습니다.":"선택한 회차부터 새 반복 일정을 적용합니다. 이전 회차와 기록은 유지됩니다.",14);
+                EditText title=field(a,form,"제목",item.optString("title"),100,false),theme=field(a,form,"테마",item.optString("theme"),40,false),
+                    start=field(a,form,"시작 (YYYY-MM-DD HH:mm:ss)",dateTime(item.optLong("start")),19,false),end=field(a,form,"종료 (YYYY-MM-DD HH:mm:ss)",dateTime(item.optLong("end")),19,false),
+                    note=field(a,form,"설명 / 메모",item.optString("note"),row.optString("source").equals("class")?1000:20000,true);
+                ScrollView scroll=new ScrollView(a);scroll.addView(form);
+                AlertDialog dialog=new AlertDialog.Builder(a).setTitle(scope.equals("one")?"이번 회차만 수정":"이후 모든 회차 수정").setView(scroll).setNegativeButton("취소",null).setPositiveButton("저장",null).create();
+                dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{try{
+                    JSONObject changes=new JSONObject().put("title",value(title)).put("theme",value(theme)).put("start",epoch(value(start))).put("end",epoch(value(end))).put("note",value(note));
+                    sendOccurrence(a,worker,prefs,base,token,ref,result,action,changes,dialog,refresh);
+                }catch(Exception e){toast(a,"입력 확인: "+e.getMessage());}}));dialog.show();
+            });
+        });
+    }
+    private static void sendOccurrence(Activity a,ExecutorService worker,SharedPreferences prefs,String base,String token,JSONObject ref,JSONObject result,String action,JSONObject changes,AlertDialog dialog,Runnable refresh){
+        if(!base.equals(prefs.getString("address",""))||!token.equals(prefs.getString("token",""))){toast(a,"서버 설정이 변경되었습니다.");return;}
+        final JSONObject payload;try{payload=new JSONObject(ref.toString()).put("action",action).put("revision",result.getString("revision"));if(changes!=null)payload.put("changes",changes);}catch(Exception e){toast(a,e.getMessage());return;}
+        if(dialog!=null){dialog.setCancelable(false);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);}
+        worker.execute(()->{String error=null;try{Api.request(a,base,token,"/api/calendar/recurrence",payload);}catch(Exception e){error=e.getMessage()==null?"요청 결과 미확인":e.getMessage();}
+            String err=error;a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed())return;if(err==null){if(dialog!=null)dialog.dismiss();toast(a,"회차 변경 완료");refresh.run();}
+                else{if(dialog!=null){dialog.setCancelable(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);}toast(a,"처리 실패: "+err);}
             });
         });
     }

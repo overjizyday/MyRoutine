@@ -166,7 +166,7 @@ public class MainActivity extends Activity {
             LinearLayout card=LifeUi.section(waiting?pending:upcoming);
             String theme=x.optString("theme"),group=theme.split(" / ")[0];int color=switch(group){case "공부"->0xff5884c4;case "자기관리"->0xff51a477;case "교류"->0xffcb9860;case "스포츠"->0xff9b78c2;case "행정"->0xffbf766a;default->RoutineUi.MUTED;};
             TextView tm=RoutineUi.label(card,(x.optBoolean("all_day")?"종일":timeRange(x))+"  ·  "+theme,14);tm.setTextColor(color);
-            TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (휴강)":""),17);
+            TextView title=RoutineUi.label(card,x.optString("title")+(x.optBoolean("skipped")?" (건너뜀)":""),17);
             if((!x.optBoolean("all_day")&&x.optLong("end")<System.currentTimeMillis()/1000)||x.optBoolean("skipped"))title.setTextColor(RoutineUi.MUTED);
             String details="";for(String k:new String[]{"professor","location","memo"})if(!x.optString(k).isEmpty())details+=(details.isEmpty()?"":" · ")+x.optString(k);
             if(!details.isEmpty())RoutineUi.label(card,details,14);
@@ -178,7 +178,7 @@ public class MainActivity extends Activity {
                 options.add("설명 보기 / 전체 복사");actions.add(()->DescriptionUi.show(this,x.optString("title"),x.optString("description","")));
                 if(x.has("set_id")){options.add("일정 세트 보기");actions.add(()->startActivity(new Intent(this,CalendarActivity.class).putExtra("branch",x.optString("set_id")).putExtra("day",occurrenceDay.toString())));}
                 else if(x.optString("source").equals("block")){options.add("고급 설정");actions.add(()->startActivity(new Intent(this,BlockActivity.class).putExtra("editId",x.optString("id"))));}
-                else if(x.optString("source").equals("class")){options.add(x.optBoolean("skipped")?"수업 복원":"이날 휴강");actions.add(()->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());options.add("시간표");actions.add(()->go(TimetableActivity.class));}
+                else if(x.optString("source").equals("class")){if(!x.optBoolean("recurring")){options.add(x.optBoolean("skipped")?"수업 복원":"이날 휴강");actions.add(()->new AlertDialog.Builder(this).setMessage("이 날짜의 수업만 "+(x.optBoolean("skipped")?"복원":"휴강 처리")+"할까요?").setNegativeButton("취소",null).setPositiveButton("확인",(d,w)->classException(x,occurrenceDay)).show());}options.add("시간표");actions.add(()->go(TimetableActivity.class));}
                 else if(x.optString("source").equals("plan")){options.add("하루 계획 열기");actions.add(()->startActivity(new Intent(this,PlanActivity.class).putExtra("day",occurrenceDay.toString())));}
                 new AlertDialog.Builder(this).setTitle(x.optString("title")).setItems(options.toArray(new String[0]),(d,w)->actions.get(w).run()).setNegativeButton("닫기",null).show();
             });
