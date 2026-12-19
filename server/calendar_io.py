@@ -7,12 +7,12 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 try:
     from .lunar import lunar_occurrences
-    from . import life
+    from . import life, recurrence
 except ImportError:
     from lunar import lunar_occurrences
-    import life
+    import life, recurrence
 KST=timezone(timedelta(hours=9))
-FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap','range_first','range_last','description','routine_group')
+FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap','range_first','range_last','description','routine_group','skip_starts','repeat_until')
 def description_text(value):
     if not isinstance(value,str) or len(value)>20000:raise ValueError('설명은 문자열 20,000자 이하')
     # Do not trim or normalize Markdown/LaTeX or line endings.
@@ -30,9 +30,10 @@ def blocks(store):
 def snapshot(store):
     with store.db() as db:
         days=[r['day'] for r in db.execute('SELECT day FROM daily_plans ORDER BY day')]
+        exceptions=[dict(id=r['class_id'],day=r['day'],**({'replacement_id':r['replacement_id']} if r['replacement_id'] else {})) for r in db.execute('SELECT * FROM class_exceptions ORDER BY class_id,day')]
     return dict(format='myroutine-calendar',version=1,timezone='Asia/Seoul',blocks=blocks(store),themes=store.themes(),
                 plans=[{k:v for k,v in store.plan(d).items() if k!='revision'} for d in days],classes=store.classes(),
-                class_exceptions=[dict(id=i,day=d) for i,d in sorted(store.class_exceptions())])
+                class_exceptions=exceptions)
 def escape(s):
     return str(s).replace('\\','\\\\').replace('\r\n','\n').replace('\r','\n').replace('\n','\\n').replace(';','\\;').replace(',','\\,')
 def unescape(s):
@@ -64,8 +65,9 @@ def to_ics(data):
         lines.append('END:VEVENT')
     for b in data['blocks']:
         start=b['start_at']; duration=b['duration']; mode=b['repeat'];whole=b['all_day']
-        if b.get('range_last'):
+        if b.get('range_last') or recurrence.cutoff(b):
             lo,hi=block_bounds(b)
+            stop=min(hi,recurrence.cutoff(b) or hi)
             if whole:
                 anchor=datetime.fromtimestamp(start,KST).date();end_year=datetime.fromtimestamp(hi-1,KST).year
                 if mode=='lunar_yearly':dates=lunar_occurrences(anchor,b['lunar_month'],b['lunar_day'],b['lunar_leap'],anchor.year-1,end_year)
@@ -81,8 +83,8 @@ def to_ics(data):
             else:
                 step=604800 if mode=='weekly' else 86400
                 at=start if mode=='once' else start+max(0,(lo-start+step-1)//step)*step
-                while at<hi:
-                    if at>=lo and (mode!='weekdays' or datetime.fromtimestamp(at,KST).weekday()<5):event(b['id']+'-'+str(at),b['title'],b['theme'],at,min(hi,at+duration),False,description=b.get('description',''))
+                while at<stop:
+                    if at>=lo and recurrence.allowed(b,at) and (mode!='weekdays' or datetime.fromtimestamp(at,KST).weekday()<5):event(b['id']+'-'+str(at),b['title'],b['theme'],at,min(hi,at+duration),False,description=b.get('description',''))
                     if mode=='once':break
                     at+=step
             continue
@@ -94,7 +96,7 @@ def to_ics(data):
         rule={'daily':'FREQ=DAILY','weekly':'FREQ=WEEKLY','weekdays':'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR','yearly':'FREQ=YEARLY'}.get(mode)
         if mode=='weekdays':
             while datetime.fromtimestamp(start,KST).weekday()>=5:start+=86400
-        event(b['id'],b['title'],b['theme'],start,start+duration,whole,rule,description=b.get('description',''))
+        event(b['id'],b['title'],b['theme'],start,start+duration,whole,rule,extra=['EXDATE:'+','.join(stamp(int(at),False) for at in recurrence.skipped(b))] if recurrence.skipped(b) else None,description=b.get('description',''))
     for p in data['plans']:
         lo=midnight(date.fromisoformat(p['day']))
         for item in p['items']:
@@ -141,7 +143,7 @@ def parse_ics(content):
             try:
                 def get(k,default=None):return event.get(k,({},default))[1]
                 title=unescape(get('SUMMARY','제목 없음'))
-                if any(k in event for k in ('RECURRENCE-ID','EXDATE','RDATE','EXRULE','DURATION')):raise ValueError('예외 반복 또는 DURATION 미지원')
+                if any(k in event for k in ('RECURRENCE-ID','RDATE','EXRULE','DURATION')):raise ValueError('예외 반복 또는 DURATION 미지원')
                 if get('STATUS','').upper()=='CANCELLED':raise ValueError('취소 일정')
                 start,whole=parse_dt(event['DTSTART'][1],event['DTSTART'][0])
                 end,other=parse_dt(event['DTEND'][1],event['DTEND'][0]) if 'DTEND' in event else (start+(86400 if whole else 3600),whole)
@@ -157,7 +159,14 @@ def parse_ics(content):
                 uid=get('UID') or json.dumps(event,sort_keys=True)
                 if uid.endswith('@myroutine') and re.fullmatch(r'[A-Za-z0-9]{1,64}',uid[:-10]):ident=uid[:-10]
                 else:ident=hashlib.sha256(('ics:'+uid).encode()).hexdigest()[:32]
-                result.append(dict(id=ident,description=description_text(unescape(get('DESCRIPTION',''))),title=title[:100],theme=theme,start_at=start,duration=end-start,repeat=repeat,priority=0,lock=False,photo=False,all_day=whole,dday=False))
+                exceptions={}
+                if 'EXDATE' in event:
+                    if whole or repeat=='once':raise ValueError('시간 반복 일정의 EXDATE만 지원')
+                    for value in get('EXDATE').split(','):
+                        at,all_day=parse_dt(value,event['EXDATE'][0])
+                        if all_day:raise ValueError('시간 EXDATE 확인')
+                        exceptions[str(at)]=''
+                result.append(dict(id=ident,skip_starts=exceptions,description=description_text(unescape(get('DESCRIPTION',''))),title=title[:100],theme=theme,start_at=start,duration=end-start,repeat=repeat,priority=0,lock=False,photo=False,all_day=whole,dday=False))
             except (ValueError,KeyError,TypeError,ZoneInfoNotFoundError,OverflowError) as e:
                 skipped.append(str(e))
             event=None;alarm=0;continue
@@ -209,6 +218,8 @@ def import_calendar(store,fmt,content,branch_id=None):
             with temp.db() as db:db.execute('UPDATE daily_plans SET confirmed=? WHERE day=?',(int(x['confirmed']),day))
         for x in data.get('class_exceptions',[]):
             if x['id'] not in class_ids:raise ValueError('휴강 수업 ID 확인')
+            linked=x.get('replacement_id','')
+            if not isinstance(linked,str) or linked and (linked==x['id'] or linked not in class_ids):raise ValueError('변경 회차 ID 확인')
             temp.skip_class(class_ids[x['id']],x['day'],True)
         with temp.db() as src,store.db() as dst:
             dst.execute('BEGIN IMMEDIATE')
@@ -220,10 +231,14 @@ def import_calendar(store,fmt,content,branch_id=None):
                 if branch['content']!=content:raise ValueError('일정 세트가 변경되었습니다. 다시 병합하세요.')
                 if dst.execute('SELECT 1 FROM calendar_sets WHERE branch_id=? AND enabled=1',(branch_id,)).fetchone():raise ValueError('활성 일정 세트를 먼저 끄세요')
             counts=dict(blocks=0,plans=0,classes=0,duplicates=0)
+            imported_once={old for old,new in block_ids.items() if src.execute("SELECT repeat FROM time_blocks WHERE id=?",(new,)).fetchone()[0]=='once' and not dst.execute('SELECT 1 FROM time_blocks WHERE id=?',(old,)).fetchone()}
+            imported_one_day={old for old,new in class_ids.items() if src.execute("SELECT first_date=last_date FROM timetable WHERE id=?",(new,)).fetchone()[0] and not dst.execute('SELECT 1 FROM timetable WHERE id=?',(old,)).fetchone()}
             inserted_classes=set()
             for table,mapping,label in [('time_blocks',block_ids,'blocks'),('timetable',class_ids,'classes')]:
                 for old,new in mapping.items():
                     row=dict(src.execute('SELECT * FROM '+table+' WHERE id=?',(new,)).fetchone());row['id']=old
+                    if label=='blocks':
+                        row['skip_starts']=json.dumps({k:v if v in imported_once else '' for k,v in recurrence.skipped(row).items()},separators=(',',':'))
                     keys=list(row)
                     changed=dst.execute('INSERT OR IGNORE INTO '+table+'('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',tuple(row[k] for k in keys)).rowcount
                     counts[label]+=changed;counts['duplicates']+=1-changed
@@ -235,7 +250,7 @@ def import_calendar(store,fmt,content,branch_id=None):
                     value=src.execute('SELECT value FROM routine_settings WHERE key=?',('plan_exception:'+row['day'],)).fetchone()
                     if value:dst.execute('INSERT OR REPLACE INTO routine_settings VALUES(?,?)',('plan_exception:'+row['day'],value[0]))
             for x in data.get('class_exceptions',[]):
-                if x['id'] in inserted_classes:dst.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(x['id'],x['day']))
+                if x['id'] in inserted_classes:dst.execute('INSERT OR IGNORE INTO class_exceptions(class_id,day,replacement_id) VALUES(?,?,?)',(x['id'],x['day'],x.get('replacement_id','') if x.get('replacement_id') in imported_one_day else ''))
             if 'themes' in data:
                 old=json.loads(dst.execute("SELECT value FROM routine_settings WHERE key='themes'").fetchone()[0])
                 existing={t['name']:t for t in old}
@@ -336,7 +351,7 @@ def calendar_range(store,bid,start,days,include_descriptions=False):
             items=[]
             for x in rows[:60]:
                 # Compact data for month/week rendering; don't return photo bytes.
-                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id','plan_day','routine_group','routine_day') if k in x}
+                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id','plan_day','routine_group','routine_day','recurring') if k in x}
                 row['has_description']=bool(x.get('description',''))
                 if include_descriptions:row['description']=x.get('description','')
                 row['conflict']=x['id'] in conflicts.get(x['source'],set()) or (x['source']=='plan' and day in conflicts.get('plan_days',set()))
@@ -596,7 +611,7 @@ def finish_set(store,bid,today,now):
             keys=['id',*FIELDS]
             b=dict(b,range_first=max(first.isoformat(),b.get('range_first','')),range_last=min(last.isoformat(),b.get('range_last') or last.isoformat()))
             if b['range_first']>b['range_last']:continue
-            vals=[b.get(k,'') if k in ('description','range_first','range_last','routine_group') else b[k] for k in keys]
+            vals=[b.get(k,'') if k in ('description','range_first','range_last','routine_group') else b.get(k,'{}' if k=='skip_starts' else 0) if k in ('skip_starts','repeat_until') else b[k] for k in keys]
             db.execute('INSERT INTO time_blocks('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',vals)
         for c in data['classes']:
             if db.execute('SELECT 1 FROM timetable WHERE id=?',(c['id'],)).fetchone():continue
@@ -606,7 +621,7 @@ def finish_set(store,bid,today,now):
             keys=list(c)
             db.execute('INSERT INTO timetable('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',[c[k] for k in keys])
             for x in data['class_exceptions']:
-                if x['id']==c['id'] and start<=x['day']<=end:db.execute('INSERT OR IGNORE INTO class_exceptions VALUES(?,?)',(x['id'],x['day']))
+                if x['id']==c['id'] and start<=x['day']<=end:db.execute('INSERT OR IGNORE INTO class_exceptions(class_id,day,replacement_id) VALUES(?,?,?)',(x['id'],x['day'],x.get('replacement_id','')))
         # Same-date main plans are merged item by item, keeping existing IDs and options.
         # Preserve original plan IDs and review records.
         for p in data['plans']:
@@ -679,6 +694,10 @@ def calendar_item(store, request):
             allowed={'block':{'title','theme','description','start_at','duration','routine_group'},'class':{'title','theme','memo','first_date','last_date','start_min','end_min'},'plan':{'title','theme','description','start','end','routine_group'}}[source]
             if not isinstance(changes,dict) or set(changes)-allowed:raise ValueError('수정 항목 확인')
             new=dict(old,**changes)
+            if source=='block' and recurrence.skipped(old) and new['start_at']!=old['start_at']:
+                raise ValueError('회차 예외를 먼저 취소한 후 반복 시작을 수정하세요.')
+            if source=='class' and bid=='main' and any(new[k]!=old[k] for k in ('first_date','last_date','start_min')) and db.execute("SELECT 1 FROM class_exceptions WHERE class_id=? AND replacement_id<>''",(uid,)).fetchone():
+                raise ValueError('수정된 회차 예외를 먼저 취소하세요.')
             # Reuse the existing validators without mutating the live store.
             with tempfile.TemporaryDirectory() as td:
                 scratch=type(store)(Path(td)/'edit.sqlite3')
@@ -695,7 +714,10 @@ def calendar_item(store, request):
                     clean=scratch.plan(owner)['items'][0]
                 clean['id']=uid
             items[items.index(old)]=clean
-        else:items.remove(old)
+        else:
+            if bid=='main' and ((source=='block' and any(recurrence.skipped(old).values())) or (source=='class' and db.execute("SELECT 1 FROM class_exceptions WHERE class_id=? AND replacement_id<>''",(uid,)).fetchone())):
+                raise ValueError('수정된 회차 예외를 먼저 취소하세요.')
+            items.remove(old)
         if bid!='main':
             if source=='class' and action=='delete':
                 data['class_exceptions']=[x for x in data['class_exceptions'] if x['id']!=uid]

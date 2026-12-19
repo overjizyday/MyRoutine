@@ -24,9 +24,34 @@ function showDescription(title,value,actions=[]){const raw=typeof value==='strin
 
 function editableItem(x){return ['block','class','plan'].includes(x.source)&&(x.source!=='plan'||!!x.plan_day)}
 function itemActions(x,branch,request,reload,extra=[]){
- const actions=[...extra];
- if(editableItem(x))actions.unshift(['수정',()=>editCalendarItem(x,x.set_id||branch,request,reload)]);
+ const actions=[...extra],main=branch==='main'&&!x.set_id;
+ if(main&&x.recurring){
+   if(x.skipped)actions.unshift(['회차 예외 취소',()=>editOccurrence(x,'restore','one',reload)]);
+   else if(!x.completed)actions.unshift(['이번 회차만 수정',()=>editOccurrence(x,'save','one',reload)],['이후 모든 회차 수정',()=>editOccurrence(x,'save','future',reload)],['이번 회차 건너뛰기',()=>editOccurrence(x,'skip','one',reload)]);
+ }
+ if(editableItem(x)&&!x.skipped)actions.unshift([main&&x.recurring?'반복 전체 수정 / 삭제':'수정',()=>editCalendarItem(x,x.set_id||branch,request,reload)]);
  return actions;
+}
+async function editOccurrence(x,action,scope,reload){
+ const ref={branch:'main',source:x.source,id:x.id,start:x.start,scope};
+ const request=async data=>{const res=await fetch('/api/calendar/recurrence',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({...ref,...data})}),out=await res.json();if(!res.ok)throw Error(out.error||res.status);return out};
+ let r;try{r=await request({action:'get'})}catch(e){alert(e.message);return}
+ if(r.recorded){alert('완료 또는 수행 기록이 있는 회차는 변경할 수 없습니다.');return}
+ const send=changes=>request({action,revision:r.revision,...(changes?{changes}:{})});
+ if(action!=='save'){
+   if(!confirm(action==='skip'?'이번 회차만 건너뛸까요? 다른 회차는 유지됩니다.':'회차 예외를 취소하고 원래 일정을 복원할까요? 수정한 별도 회차는 삭제됩니다.'))return;
+   try{await send();await reload()}catch(e){alert(e.message)}return
+ }
+ const old=r.item,d=document.createElement('dialog'),h=document.createElement('h3'),form=document.createElement('form'),status=document.createElement('p'),footer=document.createElement('div');
+ d.className='description-dialog item-dialog';h.textContent=scope==='one'?'이번 회차만 수정':'이후 모든 회차 수정';status.setAttribute('role','status');footer.className='item-footer';
+ const hint=document.createElement('p');hint.textContent=scope==='one'?'원래 반복 규칙은 유지됩니다.':'선택한 회차부터 새 반복 일정이 시작됩니다. 이전 회차와 기록은 유지됩니다.';
+ const local=t=>new Date((t+32400)*1000).toISOString().slice(0,19);
+ const field=(label,value,type='text')=>{const l=document.createElement('label'),i=document.createElement(type==='textarea'?'textarea':'input');l.textContent=label;if(type==='textarea')putDescription(i,value);else{i.type=type;i.value=value;i.required=true;if(type==='datetime-local')i.step='1'}l.append(i);form.append(l);return i};
+ const title=field('제목',old.title),theme=field('테마',old.theme),start=field('시작 (한국 시간)',local(old.start),'datetime-local'),end=field('종료 (한국 시간)',local(old.end),'datetime-local'),note=field('설명 / 메모',old.note,'textarea');title.maxLength=100;theme.maxLength=40;note.maxLength=x.source==='class'?1000:20000;
+ const cancel=document.createElement('button'),save=document.createElement('button');cancel.type='button';cancel.textContent='취소';save.type='submit';save.textContent='저장';save.className='item-primary';footer.append(cancel,save);form.append(status,footer);
+ cancel.onclick=()=>d.close();d.onclose=()=>d.remove();let busy=false;d.oncancel=e=>{if(busy)e.preventDefault()};
+ form.onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;save.disabled=cancel.disabled=true;try{await send({title:title.value,theme:theme.value,start:Date.parse(start.value+'+09:00')/1000,end:Date.parse(end.value+'+09:00')/1000,note:readDescription(note)});d.close();await reload()}catch(err){status.textContent=err.message;busy=false;save.disabled=cancel.disabled=false}};
+ d.append(h,hint,form);document.body.append(d);d.showModal();
 }
 async function editCalendarItem(x,branch,request,reload){
  const ref={branch,source:x.source,id:x.id};if(x.plan_day)ref.plan_day=x.plan_day;
@@ -68,7 +93,7 @@ function kind(x){return x.source==='task'?1:x.source==='routine'?2:x.source==='d
 const visible=[true,true,true,true];
 function rows(d){return [...(d.items||[]),...(d.life_items||[])].filter(x=>visible[kind(x)])}
 function routineStatus(x){return [x.due_count?(x.projected?'예정 ':'미완료 ')+x.due_count+'개':'',x.done_count?'완료 '+x.done_count+'개':'',x.skipped_count?'건너뜀 '+x.skipped_count+'개':''].filter(Boolean).join(' · ')}
-function display(x){return kind(x)===1?(x.completed?'✓ ':'□ ')+x.title:kind(x)===2?x.title+' · '+routineStatus(x):kind(x)===3?'D-Day · '+x.title:x.title+(x.routine_group?' · 체크':'')}
+function display(x){return x.skipped?'건너뜀 · '+x.title:kind(x)===1?(x.completed?'✓ ':'□ ')+x.title:kind(x)===2?x.title+' · '+routineStatus(x):kind(x)===3?'D-Day · '+x.title:x.title+(x.routine_group?' · 체크':'')}
 function itemColor(x){return kind(x)===1?'#7b54a0':kind(x)===2?'#267d65':kind(x)===3?'#b15434':x.conflict?'#a15b24':colors[x.theme.split(' / ')[0]]||'#526d62'}
 function time(x){const d=t=>new Date((t+32400)*1000).toISOString().slice(0,10);return x.all_day?'종일':hm(x.start)+' ~ '+(d(x.end)>d(x.start)?'다음 날 ':'')+hm(x.end)}
 function meta(){return branches.find(x=>x.id===branch)}

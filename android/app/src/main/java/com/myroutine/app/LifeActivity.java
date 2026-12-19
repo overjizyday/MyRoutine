@@ -44,14 +44,39 @@ public class LifeActivity extends Activity {
     private void load(){call("/api/life/day",obj("day",day.toString()),this::render);}
     private void write(String path,Object... values){JSONObject data=obj(values);try{data.put("day",day.toString());}catch(JSONException ignored){}call("/api/life/"+path,data,this::render);}
     private void render(JSONObject result){last=result;body.removeAllViews();if(tab==2)tasks(result.optJSONArray("tasks"));else routines(result.optJSONArray("groups"));}
+    private void rollover(java.util.List<JSONObject> selected,LocalDate target){
+        if(selected.isEmpty()){status.setText("이월할 할 일을 선택하세요.");return;}
+        JSONArray items=new JSONArray();for(JSONObject x:selected)items.put(obj("id",x.optString("id"),"revision",x.optInt("revision")));
+        write("task","action","rollover","target_day",target.toString(),"items",items);
+    }
+    private void chooseRollover(java.util.List<JSONObject> pending){
+        String[] labels=new String[pending.size()];boolean[] chosen=new boolean[pending.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=pending.get(i).optString("title")+" · "+pending.get(i).optString("day");
+        new AlertDialog.Builder(this).setTitle("미완료 할 일 일괄 이월").setMultiChoiceItems(labels,chosen,(d,i,checked)->chosen[i]=checked)
+            .setNegativeButton("원래 날짜 유지",null).setPositiveButton("다음 날로",(d,w)->rollover(selectedTasks(pending,chosen),day.plusDays(1)))
+            .setNeutralButton("날짜 선택",(d,w)->{java.util.List<JSONObject> selected=selectedTasks(pending,chosen);LocalDate next=day.plusDays(1);new DatePickerDialog(this,(v,y,m,n)->rollover(selected,LocalDate.of(y,m+1,n)),next.getYear(),next.getMonthValue()-1,next.getDayOfMonth()).show();}).show();
+    }
+    private java.util.List<JSONObject> selectedTasks(java.util.List<JSONObject> rows,boolean[] chosen){
+        java.util.List<JSONObject> out=new java.util.ArrayList<>();for(int i=0;i<chosen.length;i++)if(chosen[i])out.add(rows.get(i));return out;
+    }
     private void tasks(JSONArray rows){
         LifeUi.action(body,"+ 할 일 추가").setOnClickListener(v->taskEdit(null));
         if(rows==null||rows.length()==0)RoutineUi.label(body,"할 일이 없습니다.",15);
         if(rows==null)return;
+        java.util.List<JSONObject> pending=new java.util.ArrayList<>();
+        for(int i=0;i<rows.length();i++){JSONObject x=rows.optJSONObject(i);if(x!=null&&!x.optBoolean("done"))pending.add(x);}
+        if(!pending.isEmpty()){
+            LifeUi.action(body,"미완료 "+pending.size()+"개 · 일괄 이월").setOnClickListener(v->chooseRollover(pending));
+            LifeUi.action(body,"미완료 전체 → 다음 날").setOnClickListener(v->new AlertDialog.Builder(this).setMessage(pending.size()+"개 할 일을 "+day.plusDays(1)+"로 이월할까요?").setNegativeButton("원래 날짜 유지",null).setPositiveButton("이월",(d,w)->rollover(pending,day.plusDays(1))).show());
+        }
         for(int i=0;i<rows.length();i++){JSONObject x=rows.optJSONObject(i);LinearLayout row=LifeUi.section(body);LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);row.addView(line);
-            CheckBox box=new CheckBox(this);box.setText(x.optString("title"));box.setChecked(x.optBoolean("done"));line.addView(box,new LinearLayout.LayoutParams(0,-2,1));box.setOnClickListener(v->{boolean wanted=box.isChecked();box.setChecked(x.optBoolean("done"));write("task","action","done","id",x.optString("id"),"done",wanted);});
+            CheckBox box=new CheckBox(this);box.setText(x.optString("title"));box.setChecked(x.optBoolean("done"));line.addView(box,new LinearLayout.LayoutParams(0,-2,1));box.setOnClickListener(v->{boolean wanted=box.isChecked();box.setChecked(x.optBoolean("done"));write("task","action","done","id",x.optString("id"),"revision",x.optInt("revision"),"done",wanted);});
             Button edit=new Button(this);edit.setText("수정");edit.setAllCaps(false);line.addView(edit);edit.setOnClickListener(v->taskEdit(x));
-            if(!day.toString().equals(x.optString("day"))){RoutineUi.label(row,"미완료 · "+x.optString("day"),13);LifeUi.action(row,"선택 날짜로 이동").setOnClickListener(v->write("task","id",x.optString("id"),"title",x.optString("title"),"target_day",day.toString()));}
+            RoutineUi.label(row,(!day.toString().equals(x.optString("day"))?"미완료 · ":"")+x.optString("day")+(x.optInt("move_count")>0?" · 최초 "+x.optString("original_day")+" · "+x.optInt("move_count")+"회 이월":""),13);
+            if(!x.optBoolean("done")){
+                LifeUi.action(row,"다음 날로 이월").setOnClickListener(v->rollover(java.util.Collections.singletonList(x),day.plusDays(1)));
+                if(!day.toString().equals(x.optString("day")))LifeUi.action(row,"선택 날짜로 이월").setOnClickListener(v->rollover(java.util.Collections.singletonList(x),day));
+            }
         }
     }
     private void routines(JSONArray rows){
@@ -80,7 +105,7 @@ public class LifeActivity extends Activity {
     private void archive(String path,String id){new AlertDialog.Builder(this).setMessage("목록에서 보관할까요? 루틴 완료 이력은 유지됩니다.").setNegativeButton("취소",null).setPositiveButton("보관",(d,w)->{if(path.equals("group"))group="";write(path,"action","archive","id",id);}).show();}
     private void editGroup(JSONObject x){LinearLayout form=form();EditText title=field(form,"루틴 그룹 이름",x==null?"":x.optString("title"));AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("루틴 그룹").setView(form).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->write("group","id",x==null?"":x.optString("id"),"title",title.getText().toString()));if(x!=null)b.setNeutralButton("보관",(d,w)->archive("group",x.optString("id")));b.show();}
     private void itemEdit(JSONObject g,JSONObject x){LinearLayout form=form();EditText title=field(form,"하위 항목 이름",x==null?"":x.optString("title"));EditText interval=field(form,"반복 일수",x==null?"1":String.valueOf(x.optInt("interval_days")));interval.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("하위 항목 · 반복 주기").setView(form).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->{try{write("item","id",x==null?"":x.optString("id"),"group_id",g.optString("id"),"title",title.getText().toString(),"interval_days",Integer.parseInt(interval.getText().toString()));}catch(NumberFormatException e){status.setText("1~365일을 입력하세요.");}});if(x!=null)b.setNeutralButton("보관",(d,w)->archive("item",x.optString("id")));b.show();}
-    private void taskEdit(JSONObject x){LinearLayout form=form();EditText title=field(form,"할 일",x==null?"":x.optString("title"));EditText target=field(form,"YYYY-MM-DD",x==null?day.toString():x.optString("day"));AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("할 일").setView(form).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->write("task","id",x==null?"":x.optString("id"),"title",title.getText().toString(),"target_day",target.getText().toString()));if(x!=null)b.setNeutralButton("보관",(d,w)->archive("task",x.optString("id")));b.show();}
+    private void taskEdit(JSONObject x){LinearLayout form=form();EditText title=field(form,"할 일",x==null?"":x.optString("title"));EditText target=field(form,"YYYY-MM-DD",x==null?day.toString():x.optString("day"));AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("할 일").setView(form).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->write("task","id",x==null?"":x.optString("id"),"title",title.getText().toString(),"revision",x==null?0:x.optInt("revision"),"target_day",target.getText().toString()));if(x!=null)b.setNeutralButton("보관",(d,w)->write("task","action","archive","id",x.optString("id"),"revision",x.optInt("revision")));b.show();}
     private void management(){
         String[] names={"가계부","스포츠 마이팀","대학 시간표","하루 계획","일정 관리 / 가져오기","D-Day / 학사 일정","테마 관리","집중 모드","기상 알람","기존 예약 알림","통학 교통정보","수면 분석","앱·서버 설정"};
         Class<?>[] pages={LedgerActivity.class,SportsActivity.class,TimetableActivity.class,PlanActivity.class,BlockActivity.class,DeadlineActivity.class,ThemeActivity.class,FocusActivity.class,WakeActivity.class,ScheduleActivity.class,CommuteActivity.class,SleepActivity.class,AppSettingsActivity.class};
