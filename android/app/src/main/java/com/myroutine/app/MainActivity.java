@@ -182,7 +182,7 @@ public class MainActivity extends Activity {
                 else if(x.optString("source").equals("plan")){options.add("하루 계획 열기");actions.add(()->startActivity(new Intent(this,PlanActivity.class).putExtra("day",occurrenceDay.toString())));}
                 new AlertDialog.Builder(this).setTitle(x.optString("title")).setItems(options.toArray(new String[0]),(d,w)->actions.get(w).run()).setNegativeButton("닫기",null).show();
             });
-            if(!x.optString("routine_group").isEmpty())LifeUi.action(card,"하위 체크리스트 ›").setOnClickListener(v->LifeUi.open(this,3,LocalDate.parse(x.optString("plan_day",occurrenceDay.toString())),x.optString("routine_group")));
+            if(!x.optString("routine_group").isEmpty())LifeUi.action(card,"하위 체크리스트 ›").setOnClickListener(v->LifeUi.open(this,3,LocalDate.parse(x.optString("routine_day",x.optString("plan_day",occurrenceDay.toString()))),x.optString("routine_group")));
             if(x.has("completion_key")&&x.optLong("start")<=System.currentTimeMillis()/1000){
                 String key=x.optString("completion_key"),day=selected.toString();
                 if(x.optBoolean("photo_pending")){

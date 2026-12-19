@@ -4,7 +4,7 @@ function env(path){
  function make(tag){return {tag,children:[],style:{},hidden:false,textContent:'',value:'',className:'',dataset:{},append(...v){this.children.push(...v)},replaceChildren(...v){this.children=v},setAttribute(){},showModal(){dialogs.push(this)},close(){this.onclose?.()},remove(){},after(){}}}
  const get=id=>{if(!nodes.has(id))nodes.set(id,make(id));return nodes.get(id)};
  const storage={getItem(){return ''},setItem(){}};
- const context=vm.createContext({document:{createElement:make,getElementById:get,body:make('body'),addEventListener(){},removeEventListener(){},execCommand(){return true}},localStorage:storage,sessionStorage:storage,location:{search:''},URLSearchParams,Date,console,setInterval(){},setTimeout(){},navigator:{},window:{isSecureContext:false,addEventListener(){}}});
+ const context=vm.createContext({document:{createElement:make,createTextNode:text=>({...make("text"),textContent:text}),querySelectorAll(){return []},getElementById:get,body:make('body'),addEventListener(){},removeEventListener(){},execCommand(){return true}},localStorage:storage,sessionStorage:storage,location:{search:''},URLSearchParams,Date,console,setInterval(){},setTimeout(){},navigator:{},window:{isSecureContext:false,addEventListener(){}}});
  let code=fs.readFileSync(path,'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
  // Execute definitions and event bindings, but not initial network load.
  if(path.endsWith('calendar.html'))code=code.replace(/;list\(\);\s*$/,';');
@@ -31,5 +31,11 @@ function find(n,text){if(n.textContent===text)return n;for(const c of n.children
  vm.runInContext("selected='2026-12-07';days=[{day:selected,items:[sample],count:1}];api=async()=>({...sample,description:raw});render()",b.context);
  const chip=find(b.get('grid'),'전공 공부 ▤');assert.ok(chip);await chip.onclick({stopPropagation(){}});await Promise.resolve();assert.equal(b.dialogs.at(-1).children[2].textContent,raw);
  assert.ok(!find(b.get('details'),'설명 보기 / 전체 복사'));const detail=find(b.get('details'),'전공 공부');assert.ok(detail);await detail.onclick();await Promise.resolve();assert.equal(b.dialogs.at(-1).children[2].textContent,raw);
- assert.ok(find(b.dialogs.at(-1),'수정'));console.log('Web detail actions and raw text: OK');
+ assert.ok(find(b.dialogs.at(-1),'수정'));
+ b.context.lifeRows=[{id:'t1',source:'task',title:'과제 제출',theme:'할 일',all_day:true,completed:false,day:'2026-12-07'},{id:'care',source:'routine',title:'세면',theme:'루틴',all_day:true,day:'2026-12-07',due_count:2,done_count:1,skipped_count:0,routine_group:'care'}];
+ vm.runInContext("days[0].life_items=lifeRows;render()",b.context);
+ assert.ok(find(b.get('details'),' 과제 제출'));assert.ok(find(b.get('details'),'세면 · 미완료 2개 · 완료 1개'));assert.ok(find(b.get('grid'),'할 일 1 · 루틴 1'));
+ vm.runInContext("visible[1]=false;render()",b.context);
+ assert.equal(find(b.get('details'),' 과제 제출'),undefined);assert.ok(find(b.get('details'),'세면 · 미완료 2개 · 완료 1개'));
+ console.log('Web detail actions, raw text, combined calendar and filters: OK');
 })().catch(e=>{console.error(e);process.exitCode=1});

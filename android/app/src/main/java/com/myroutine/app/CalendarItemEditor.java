@@ -62,6 +62,8 @@ final class CalendarItemEditor {
             else RoutineUi.label(form,"계획 날짜: "+req.optString("plan_day")+" · 수정 후 하루 계획 재확정 필요",14);
             if(!all||cls){start=field(a,form,"시작 시각 (HH:mm)",minutes(old.optInt(cls?"start_min":"start")),5,false);end=field(a,form,cls?"종료 시각 (HH:mm)":"종료 시각 (다음 날은 24:00 이상)",minutes(old.optInt(cls?"end_min":"end")),5,false);}
         }
+        final Spinner group=new Spinner(a);boolean canLink=block||(!cls&&"normal".equals(old.optString("kind")));
+        if(canLink){RoutineUi.label(form,"하위 체크리스트",14);RoutineUi.spinner(group);form.addView(group);RoutineLinkPicker.bind(group,result.optJSONArray("routine_groups"),old.optString("routine_group",""));}
         EditText note=field(a,form,cls?"수업 메모":"설명",old.optString(cls?"memo":"description"),cls?1000:20000,true);
         ScrollView scroll=new ScrollView(a);scroll.addView(form);
         final EditText f=first,l=last,s=start,e=end;
@@ -70,6 +72,7 @@ final class CalendarItemEditor {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
                 try{
                     JSONObject changes=new JSONObject().put("title",value(title)).put("theme",value(theme)).put(cls?"memo":"description",value(note));
+                    if(canLink)changes.put("routine_group",RoutineLinkPicker.value(group));
                     if(block){
                         long at,until;
                         if(all){at=LocalDate.parse(value(f).trim()).atStartOfDay(KST).toEpochSecond();until=LocalDate.parse(value(l).trim()).plusDays(1).atStartOfDay(KST).toEpochSecond();}

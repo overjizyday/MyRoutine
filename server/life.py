@@ -1,6 +1,8 @@
 """Independent task and routine records; schedule completion is not checklist completion."""
 import json
 import uuid
+from collections import defaultdict
+from bisect import bisect_right
 from datetime import date, timedelta, datetime, timezone
 
 GROUPS = [
@@ -17,6 +19,9 @@ def name(value):
     if not isinstance(value,str) or not 1<=len(value.strip())<=100: raise ValueError('이름은 1~100자')
     return value.strip()
 
+def today():
+    return datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+
 def init(db):
     db.executescript("""
     CREATE TABLE IF NOT EXISTS life_groups(id TEXT PRIMARY KEY,title TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0);
@@ -24,11 +29,16 @@ def init(db):
     CREATE TABLE IF NOT EXISTS life_logs(item_id TEXT NOT NULL,day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('done','skipped')),PRIMARY KEY(item_id,day));
     CREATE TABLE IF NOT EXISTS life_tasks(id TEXT PRIMARY KEY,title TEXT NOT NULL,day TEXT NOT NULL,done INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0);
     """)
+    # Existing item start dates were not recorded before v0.13.29. Do not invent
+    # overdue entries before the first known log (or today's migration date).
+    if 'created_day' not in {r[1] for r in db.execute('PRAGMA table_info(life_items)')}:
+        db.execute("ALTER TABLE life_items ADD COLUMN created_day TEXT NOT NULL DEFAULT ''")
+        db.execute("UPDATE life_items SET created_day=COALESCE((SELECT MIN(day) FROM life_logs WHERE item_id=life_items.id),?)",(today(),))
     if db.execute("SELECT 1 FROM routine_settings WHERE key='life_seed_v1'").fetchone(): return
     for gid,title,items in GROUPS:
         db.execute('INSERT OR IGNORE INTO life_groups VALUES(?,?,0)',(gid,title))
         for iid,label,interval in items:
-            db.execute('INSERT OR IGNORE INTO life_items VALUES(?,?,?,?,0)',(iid,gid,label,interval))
+            db.execute('INSERT OR IGNORE INTO life_items(id,group_id,title,interval_days,archived,created_day) VALUES(?,?,?,?,0,?)',(iid,gid,label,interval,today()))
     # Preserve relevant historical completion dates independently from the old habit settings.
     legacy={'shave','nails','toenails'}
     settings=db.execute("SELECT value FROM routine_settings WHERE key='habits'").fetchone()
@@ -43,6 +53,7 @@ def init(db):
     for r in db.execute('SELECT day,snapshot FROM occurrence_completions'):
         k=json.loads(r['snapshot']).get('habit')
         if k in legacy: db.execute("INSERT OR IGNORE INTO life_logs VALUES(?,?,'done')",(k,r['day']))
+    db.execute("UPDATE life_items SET created_day=MIN(created_day,COALESCE((SELECT MIN(day) FROM life_logs WHERE item_id=life_items.id),created_day))")
     # This is an editable example, never an automatically registered daily schedule.
     slots=[('수면',0,420,''),('아침 세면',420,440,'care'),('아침 식사',440,470,''),('점심 식사',720,760,''),('저녁 식사',1080,1125,''),('저녁 세면',1320,1340,'care'),('취침 준비',1340,1380,'')]
     items=[]
@@ -97,14 +108,17 @@ def change(store,path,data):
                 if type(interval) is not int or not 1<=interval<=365: raise ValueError('주기는 1~365일')
                 if uid:
                     active(db,'life_items',uid);db.execute('UPDATE life_items SET group_id=?,title=?,interval_days=? WHERE id=?',(gid,title,interval,uid))
-                else:db.execute('INSERT INTO life_items VALUES(?,?,?,?,0)',(uuid.uuid4().hex,gid,title,interval))
+                else:db.execute('INSERT INTO life_items(id,group_id,title,interval_days,archived,created_day) VALUES(?,?,?,?,0,?)',(uuid.uuid4().hex,gid,title,interval,today()))
             else:raise ValueError('항목 작업 확인')
         elif path=='log':
             active(db,'life_items',uid)
+            if not db.execute('SELECT 1 FROM life_groups g JOIN life_items i ON i.group_id=g.id WHERE i.id=? AND g.archived=0',(uid,)).fetchone():raise ValueError('보관된 루틴')
             if date.fromisoformat(day)>datetime.now(timezone(timedelta(hours=9))).date(): raise ValueError('미래 완료 기록 불가')
             status=data.get('status')
             if status=='unrecorded':db.execute('DELETE FROM life_logs WHERE item_id=? AND day=?',(uid,day))
-            elif status in ('done','skipped'):db.execute('INSERT OR REPLACE INTO life_logs VALUES(?,?,?)',(uid,day,status))
+            elif status in ('done','skipped'):
+                db.execute('INSERT OR REPLACE INTO life_logs VALUES(?,?,?)',(uid,day,status))
+                db.execute('UPDATE life_items SET created_day=MIN(created_day,?) WHERE id=?',(day,uid))
             else:raise ValueError('완료 상태 확인')
         elif path=='task':
             if action=='archive':
@@ -126,3 +140,42 @@ def read(store,day):
     with store.db() as db:
         tasks=[dict(id=r['id'],title=r['title'],day=r['day'],done=bool(r['done'])) for r in db.execute('SELECT * FROM life_tasks WHERE archived=0 AND (day=? OR (day<? AND done=0)) ORDER BY day,rowid',(day,day))]
     return dict(day=day,groups=groups(store,day),tasks=tasks)
+
+
+def options(store):
+    with store.db() as db:
+        return [dict(id=r['id'],title=r['title']) for r in db.execute('SELECT id,title FROM life_groups WHERE archived=0 ORDER BY rowid')]
+
+def calendar_rows(store, first, count):
+    """Read-only projection. Life rows are not timed events, alarms, coverage,
+    schedule occurrences, or exportable calendar-set data."""
+    start=store.plan_date(first)
+    last=(start+timedelta(days=count-1)).isoformat()
+    result={}
+    dates=[(start+timedelta(days=n)).isoformat() for n in range(count)]
+    for day in dates:result[day]=[]
+    with store.db() as db:
+        for r in db.execute('SELECT * FROM life_tasks WHERE archived=0 AND day BETWEEN ? AND ? ORDER BY day,rowid',(first,last)):
+            result[r['day']].append(dict(id=r['id'],source='task',title=r['title'],theme='할 일',all_day=True,completed=bool(r['done']),day=r['day']))
+        groups_data=[dict(r) for r in db.execute('SELECT * FROM life_groups ORDER BY rowid')]
+        items=defaultdict(list)
+        for r in db.execute('SELECT * FROM life_items ORDER BY rowid'):
+            items[r['group_id']].append(dict(r))
+        done=defaultdict(list); logs={}
+        for r in db.execute('SELECT * FROM life_logs WHERE day<=? ORDER BY day',(last,)):
+            logs[(r['item_id'],r['day'])]=r['status']
+            if r['status']=='done':done[r['item_id']].append(r['day'])
+    for day in dates:
+        d=date.fromisoformat(day)
+        for group in groups_data:
+            due_count=done_count=skipped_count=0
+            for item in items[group['id']]:
+                iid=item['id']; status=logs.get((iid,day))
+                if status=='done':done_count+=1
+                elif status=='skipped':skipped_count+=1
+                if status or group['archived'] or item['archived'] or day<item['created_day']:continue
+                history=done[iid]; pos=bisect_right(history,day)
+                if not pos or (d-date.fromisoformat(history[pos-1])).days>=item['interval_days']:due_count+=1
+            if due_count or done_count or skipped_count:
+                result[day].append(dict(id=group['id'],source='routine',title=group['title'],theme='루틴',all_day=True,day=day,archived=bool(group['archived']),due_count=due_count,done_count=done_count,skipped_count=skipped_count,projected=day>today(),completed=due_count==0 and done_count>0 and skipped_count==0,routine_group=group['id'],routine_day=day))
+    return result
