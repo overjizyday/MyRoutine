@@ -20,11 +20,11 @@ public class PlanActivity extends Activity {
     private boolean busy,dirty;
     private static final int LIMIT=1000;
     private String revision="",bulkDraft="";
-    private JSONArray themes=new JSONArray(),macros=new JSONArray(),habits=new JSONArray();
+    private JSONArray themes=new JSONArray(),macros=new JSONArray(),habits=new JSONArray(),groups=new JSONArray();
     private LinearLayout quick; private EditText exception;
     private final java.util.ArrayList<Row> entries=new java.util.ArrayList<>();
     private class Row {
-        LinearLayout root;EditText title,start,end,description;Spinner kind,habit;ThemePicker theme;CheckBox lock,photo,done,selected;String id;
+        LinearLayout root;EditText title,start,end,description;Spinner kind,habit,routineGroup;ThemePicker theme;CheckBox lock,photo,done,selected;String id;
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);config=getSharedPreferences("config",MODE_PRIVATE);focus=getSharedPreferences(FocusMonitor.PREFS,MODE_PRIVATE);
@@ -102,13 +102,17 @@ public class PlanActivity extends Activity {
         java.util.ArrayList<String> hs=new java.util.ArrayList<>(),hl=new java.util.ArrayList<>();hs.add("");hl.add("반복 연결 없음");for(int i=0;i<habits.length();i++){hs.add(habits.optJSONObject(i).optString("id"));hl.add(habits.optJSONObject(i).optString("title"));}
         r.habit=spinner(details,hl);r.habit.setTag(hs);r.habit.setSelection(Math.max(0,hs.indexOf(item==null?"":item.optString("habit"))));
         r.habit.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean first=true;public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,android.view.View v,int pos,long id){if(!first)dirty=true;first=false;}});
+        java.util.ArrayList<String> gs=new java.util.ArrayList<>(),gl=new java.util.ArrayList<>();gs.add("");gl.add("하위 체크리스트 없음");for(int i=0;i<groups.length();i++){JSONObject g=groups.optJSONObject(i);gs.add(g.optString("id"));gl.add(g.optString("title")+" 체크리스트");}
+        String linked=item==null?"":item.optString("routine_group");if(!gs.contains(linked)){gs.add(linked);gl.add("보관된 체크리스트");}
+        r.routineGroup=spinner(details,gl);r.routineGroup.setTag(gs);r.routineGroup.setSelection(Math.max(0,gs.indexOf(linked)));
+        r.routineGroup.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){boolean first=true;public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,android.view.View v,int pos,long id){if(!first)dirty=true;first=false;}});
         r.lock=check(details,"일정 중 집중 모드",item!=null&&item.optBoolean("lock"));
         r.photo=check(details,"완료 후 사진 첨부 요청",item!=null&&item.optBoolean("photo"));
         r.done=check(details,"수행 완료 기록 (하루 시간표에서 처리)",item!=null&&item.optBoolean("completed"));r.done.setEnabled(false);
         r.theme.onChange(()->{JSONObject o=r.theme.options();r.lock.setChecked(o.optBoolean("lock"));r.photo.setChecked(o.optBoolean("photo"));dirty=true;});
         Runnable update=()->{
             int k=r.kind.getSelectedItemPosition();times.setVisibility(k==2?android.view.View.GONE:android.view.View.VISIBLE);
-            int vis=k==0?android.view.View.VISIBLE:android.view.View.GONE;r.lock.setVisibility(vis);r.photo.setVisibility(vis);r.habit.setVisibility(vis);r.done.setVisibility(vis);
+            int vis=k==0?android.view.View.VISIBLE:android.view.View.GONE;r.lock.setVisibility(vis);r.photo.setVisibility(vis);r.habit.setVisibility(vis);r.routineGroup.setVisibility(vis);r.done.setVisibility(vis);
             if(k==2){overnight.setText("종일 일정");return;}
             try{int from=min(r.start.getText().toString()),to=planEnd(from,min(r.end.getText().toString()));if(k==1&&to>1440)throw new IllegalArgumentException();
                 overnight.setText((k==1?"자유 시간 · ":"")+(to>1440?"다음 날 종료 · ":"")+(to-from)/60+"시간 "+(to-from)%60+"분"+(r.done.isChecked()?" · 완료":""));}
@@ -132,7 +136,7 @@ public class PlanActivity extends Activity {
             int start=k==2?0:min(r.start.getText().toString()),end=k==2?0:planEnd(start,min(r.end.getText().toString()));
             if(title.isEmpty()||(k!=2&&start>=end)||(k==1&&end>1440))throw new IllegalArgumentException("제목과 시작/종료 시각을 확인하세요.");
             java.util.List<?> ids=(java.util.List<?>)r.habit.getTag();
-            a.put(obj("description",DescriptionUi.value(r.description.getText().toString()),"id",r.id,"title",title,"start",start,"end",end,"kind",k==2?"all_day":k==1?"free":"normal","theme",r.theme.selected(),"habit",ids.get(r.habit.getSelectedItemPosition()).toString(),"lock",r.lock.isChecked(),"photo",r.photo.isChecked(),"completed",r.done.isChecked()));
+            a.put(obj("description",DescriptionUi.value(r.description.getText().toString()),"id",r.id,"title",title,"start",start,"end",end,"kind",k==2?"all_day":k==1?"free":"normal","theme",r.theme.selected(),"habit",ids.get(r.habit.getSelectedItemPosition()).toString(),"routine_group",((java.util.List<?>)r.routineGroup.getTag()).get(r.routineGroup.getSelectedItemPosition()).toString(),"lock",r.lock.isChecked(),"photo",r.photo.isChecked(),"completed",r.done.isChecked()));
         }return a;
     }
     private void save(boolean confirmed){
@@ -172,19 +176,20 @@ public class PlanActivity extends Activity {
         if(base.isEmpty()||key.isEmpty()){status.setText("서버 설정을 먼저 저장하세요.");return;}
         setBusy(true);status.setText("서버 연결 중…");
         worker.execute(()->{
-            JSONObject p=null,s=null;JSONArray th=null,ma=null,ha=null;String msg="조회 완료";boolean saved=false;
+            JSONObject p=null,s=null;JSONArray th=null,ma=null,ha=null,gr=null;String msg="조회 완료";boolean saved=false;
             try{
                 if(change==null){
                     th=Api.request(this,base,key,"/api/themes",null).getJSONArray("themes");
                     ma=Api.request(this,base,key,"/api/macros",null).getJSONArray("macros");
                     ha=Api.request(this,base,key,"/api/habits",obj("day",selected)).getJSONArray("habits");
+                    try{gr=Api.request(this,base,key,"/api/life/day",obj("day",selected)).getJSONArray("groups");}catch(Exception ignored){}
                     p=Api.request(this,base,key,"/api/plans/get",obj("day",selected));
                 }else{p=Api.request(this,base,key,"/api/plans",change);saved=true;msg="저장 완료";}
                 s=Api.request(this,base,key,"/api/plans",null);
             }catch(Exception e){msg=(saved?"저장 완료, 상태 조회 실패: ":change==null?"조회 실패: ":"저장 결과 미확인 · 다시 조회: ")+e.getMessage();}
-            JSONObject plan=p,info=s;JSONArray t=th,m=ma,h=ha;String message=msg;
+            JSONObject plan=p,info=s;JSONArray t=th,m=ma,h=ha,g=gr;String message=msg;
             runOnUiThread(()->{if(isDestroyed()||isFinishing())return;setBusy(false);if(!base.equals(config.getString("address",""))||!key.equals(config.getString("token",""))){loadedDay=null;revision="";status.setText("서버가 변경되었습니다. 다시 불러오세요.");return;}status.setText(message);
-                if(t!=null)themes=t;if(m!=null)macros=m;if(h!=null)habits=h;renderQuick();
+                if(t!=null)themes=t;if(m!=null)macros=m;if(h!=null)habits=h;if(g!=null)groups=g;renderQuick();
                 if(plan!=null){exception.setText(plan.optString("exception"));entries.clear();rows.removeAllViews();JSONArray a=plan.optJSONArray("items");if(a!=null)for(int i=0;i<a.length();i++)addRow(a.optJSONObject(i));
                     loadedDay=LocalDate.parse(plan.optString("day"));revision=plan.optString("revision","");dirty=false;status.setText(message+" · "+(plan.optBoolean("confirmed")?"확정":"미확정 / 초안")+" · 계획 "+hm(plan.optInt("coverage"))+" / 24:00 · 미배정 "+hm(1440-plan.optInt("coverage")));}
                 if(info!=null){JSONObject tt=info.optJSONObject("today"),n=info.optJSONObject("tomorrow");summary.setText("오늘 "+(tt!=null&&tt.optBoolean("confirmed")?"확정":"미확정")+" · 내일 "+(n!=null&&n.optBoolean("confirmed")?"확정":"미확정")+(info.optBoolean("needs_plan")?" · 내일 계획 등록 필요":""));}
@@ -240,7 +245,7 @@ public class PlanActivity extends Activity {
         button(quick,"고정 일정 / 시간 충돌 확인").setOnClickListener(v->preview("check",new JSONObject()));
         LinearLayout more=new LinearLayout(this);more.setOrientation(LinearLayout.VERTICAL);Button toggle=button(quick,"매크로 / 반복 할 일 ▾");quick.addView(more);more.setVisibility(android.view.View.GONE);
         toggle.setOnClickListener(v->{boolean open=more.getVisibility()!=android.view.View.VISIBLE;more.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);toggle.setText(open?"매크로 / 반복 할 일 ▴":"매크로 / 반복 할 일 ▾");});
-        for(int i=0;i<macros.length();i++){JSONObject m=macros.optJSONObject(i);button(more,m.optString("title")+" · "+hm(m.optInt("start"))).setOnClickListener(v->{if(!ready()||entries.size()>=LIMIT)return;JSONObject o=options(m.optString("theme"));addRow(obj("title",m.optString("title"),"theme",m.optString("theme"),"habit",m.optString("habit"),"start",m.optInt("start"),"end",m.optInt("start")+m.optInt("duration"),"lock",o.optBoolean("lock"),"photo",o.optBoolean("photo")));dirty=true;});}
+        for(int i=0;i<macros.length();i++){JSONObject m=macros.optJSONObject(i);button(more,m.optString("title")+" · "+hm(m.optInt("start"))).setOnClickListener(v->{if(!ready()||entries.size()>=LIMIT)return;JSONObject o=options(m.optString("theme"));addRow(obj("title",m.optString("title"),"theme",m.optString("theme"),"habit",m.optString("habit"),"routine_group",m.optString("routine_group"),"start",m.optInt("start"),"end",m.optInt("start")+m.optInt("duration"),"lock",o.optBoolean("lock"),"photo",o.optBoolean("photo")));dirty=true;});}
         for(int i=0;i<habits.length();i++){JSONObject h=habits.optJSONObject(i);if(h.optBoolean("enabled"))label(more,h.optString("title")+" · "+("required".equals(h.optString("state"))?"필수 추가":"recommended".equals(h.optString("state"))?"추가 권장":"정상")+" · 경과 "+h.optInt("age")+"일",14);}
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}

@@ -334,7 +334,7 @@ def calendar_range(store,bid,start,days,include_descriptions=False):
             items=[]
             for x in rows[:60]:
                 # Compact data for month/week rendering; don't return photo bytes.
-                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id','plan_day') if k in x}
+                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id','plan_day','routine_group') if k in x}
                 row['has_description']=bool(x.get('description',''))
                 if include_descriptions:row['description']=x.get('description','')
                 row['conflict']=x['id'] in conflicts.get(x['source'],set()) or (x['source']=='plan' and day in conflicts.get('plan_days',set()))
@@ -515,7 +515,7 @@ def set_rows(store,day,base_rows=()):
             anchor=midnight(owner)
             for i in p['items']:
                 if i['kind']=='free' or (owner!=d and (i['kind']!='normal' or i['end']<=1440)):continue
-                add('plan',i['id'],i['title'],i.get('theme') or '하루 계획',anchor+i['start']*60,anchor+i['end']*60,plan_day=p['day'],all_day=i['kind']=='all_day',lock=i.get('lock',False),photo=i.get('photo',False),completed=i.get('completed',False),habit=i.get('habit',''),description=i.get('description',''))
+                add('plan',i['id'],i['title'],i.get('theme') or '하루 계획',anchor+i['start']*60,anchor+i['end']*60,plan_day=p['day'],all_day=i['kind']=='all_day',lock=i.get('lock',False),photo=i.get('photo',False),completed=i.get('completed',False),habit=i.get('habit',''),routine_group=i.get('routine_group',''),description=i.get('description',''))
     return rows
 
 def set_dday_blocks(store,day):
