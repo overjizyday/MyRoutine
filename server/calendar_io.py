@@ -7,10 +7,12 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 try:
     from .lunar import lunar_occurrences
+    from . import life
 except ImportError:
     from lunar import lunar_occurrences
+    import life
 KST=timezone(timedelta(hours=9))
-FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap','range_first','range_last','description')
+FIELDS=('theme','title','start_at','duration','repeat','priority','lock','photo','all_day','dday','dday_days','lunar_month','lunar_day','lunar_leap','range_first','range_last','description','routine_group')
 def description_text(value):
     if not isinstance(value,str) or len(value)>20000:raise ValueError('설명은 문자열 20,000자 이하')
     # Do not trim or normalize Markdown/LaTeX or line endings.
@@ -334,14 +336,18 @@ def calendar_range(store,bid,start,days,include_descriptions=False):
             items=[]
             for x in rows[:60]:
                 # Compact data for month/week rendering; don't return photo bytes.
-                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id','plan_day','routine_group') if k in x}
+                row={k:x[k] for k in ('id','source','title','theme','start','end','all_day','completed','skipped','photo_pending','lock','photo','dday','set_name','set_id','plan_day','routine_group','routine_day') if k in x}
                 row['has_description']=bool(x.get('description',''))
                 if include_descriptions:row['description']=x.get('description','')
                 row['conflict']=x['id'] in conflicts.get(x['source'],set()) or (x['source']=='plan' and day in conflicts.get('plan_days',set()))
                 items.append(row)
             result.append(dict(day=day,items=items,count=len(rows)))
         return result
-    if bid=='main':return dict(branch='main',days=read(store,{}),conflicts=0)
+    if bid=='main':
+        result=read(store,{})
+        projected=life.calendar_rows(store,start,days)
+        for row in result:row['life_items']=projected[row['day']];row['life_count']=len(row['life_items'])
+        return dict(branch='main',days=result,conflicts=0)
     branch=branch_row(store,bid)
     data=json.loads(branch['content'])
     with store.db() as db:
@@ -501,10 +507,10 @@ def set_rows(store,day,base_rows=()):
             if lo>=bound_last or hi<=bound_first:continue
             if b['all_day']:
                 if any(x<=d<x+timedelta(days=b['duration']//86400) for x in all_day_starts(b,d.year)):
-                    add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=b['dday'],description=b.get('description',''))
+                    add('block',b['id'],b['title'],b['theme'],lo,lo,all_day=True,lock=False,photo=False,dday=b['dday'],description=b.get('description',''),routine_group=b.get('routine_group',''))
             else:
                 for start in store.block_starts(b,lo-b['duration']+1,hi):
-                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=b['lock'],photo=b['photo'],description=b.get('description',''))
+                    add('block',b['id'],b['title'],b['theme'],start,min(start+b['duration'],bound_last),lock=b['lock'],photo=b['photo'],description=b.get('description',''),routine_group=b.get('routine_group',''))
         exceptions={(x['id'],x['day']) for x in data['class_exceptions']}
         for c in data['classes']:
             if c['first_date']<=day<=c['last_date'] and c['days']&(1<<d.weekday()):
@@ -590,7 +596,7 @@ def finish_set(store,bid,today,now):
             keys=['id',*FIELDS]
             b=dict(b,range_first=max(first.isoformat(),b.get('range_first','')),range_last=min(last.isoformat(),b.get('range_last') or last.isoformat()))
             if b['range_first']>b['range_last']:continue
-            vals=[b.get(k,'') if k in ('description','range_first','range_last') else b[k] for k in keys]
+            vals=[b.get(k,'') if k in ('description','range_first','range_last','routine_group') else b[k] for k in keys]
             db.execute('INSERT INTO time_blocks('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',vals)
         for c in data['classes']:
             if db.execute('SELECT 1 FROM timetable WHERE id=?',(c['id'],)).fetchone():continue
@@ -666,11 +672,11 @@ def calendar_item(store, request):
         old=next((x for x in items if x['id']==uid),None)
         if old is None:raise ValueError('일정이 변경되었습니다. 새로고침하세요.')
         revision=hashlib.sha256(json.dumps(old,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-        if action=='get':return dict(item=old,revision=revision,source=source,plan_day=owner)
+        if action=='get':return dict(item=old,revision=revision,source=source,plan_day=owner,routine_groups=life.options(store) if source!='class' else [])
         if request.get('revision')!=revision:raise ValueError('다른 곳에서 수정된 일정입니다. 다시 열어 주세요.')
         if action=='save':
             changes=request.get('changes')
-            allowed={'block':{'title','theme','description','start_at','duration'},'class':{'title','theme','memo','first_date','last_date','start_min','end_min'},'plan':{'title','theme','description','start','end'}}[source]
+            allowed={'block':{'title','theme','description','start_at','duration','routine_group'},'class':{'title','theme','memo','first_date','last_date','start_min','end_min'},'plan':{'title','theme','description','start','end','routine_group'}}[source]
             if not isinstance(changes,dict) or set(changes)-allowed:raise ValueError('수정 항목 확인')
             new=dict(old,**changes)
             # Reuse the existing validators without mutating the live store.
