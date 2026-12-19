@@ -16,7 +16,7 @@ final class LifeUi {
         divider(outer);LinearLayout nav=new LinearLayout(a);nav.setBackgroundColor(0xffffffff);outer.addView(nav,new LinearLayout.LayoutParams(-1,RoutineUi.dp(a,56)));
         String[] names={"홈","캘린더","할 일","루틴","관리"};
         for(int i=0;i<names.length;i++){
-            final int tab=i;Button b=new Button(a);b.setText(names[i]);b.setAllCaps(false);b.setTextSize(13);b.setTextColor(i==active?RoutineUi.ACCENT:RoutineUi.MUTED);b.setTypeface(android.graphics.Typeface.create("sans-serif",i==active?1:0));b.setPadding(0,0,0,0);b.setMinWidth(0);b.setMinimumWidth(0);b.setBackgroundColor(i==active?0xffeaf4f1:0xffffffff);b.setContentDescription(names[i]+(i==active?" 선택됨":""));nav.addView(b,new LinearLayout.LayoutParams(0,-1,1));b.setOnClickListener(v->{if(tab!=active)open(a,tab,day.get(),"");});
+            final int tab=i;Button b=new Button(a);b.setText(names[i]);b.setAllCaps(false);b.setTextSize(13);b.setTextColor(i==active?RoutineUi.ACCENT:RoutineUi.MUTED);b.setTypeface(android.graphics.Typeface.create("sans-serif",i==active?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL));b.setPadding(0,0,0,0);b.setMinWidth(0);b.setMinimumWidth(0);b.setBackgroundColor(i==active?0xffeaf4f1:0xffffffff);b.setContentDescription(names[i]+(i==active?" 선택됨":""));nav.addView(b,new LinearLayout.LayoutParams(0,-1,1));b.setOnClickListener(v->{if(tab!=active)open(a,tab,day.get(),"");});
         }
         a.setContentView(outer);
         if(Build.VERSION.SDK_INT>=35){outer.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(in.left,in.top,in.right,in.bottom);return i;});outer.requestApplyInsets();}
