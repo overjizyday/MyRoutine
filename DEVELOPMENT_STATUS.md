@@ -122,3 +122,10 @@
 - 두 번째 UI CI 47492292300: 서버/JS 및 Java 계산 통과, Android Lint WrongConstant(글꼴 스타일에 숫자 0 사용) 실패. FocusOverlay 및 RoutineUi의 Typeface.NORMAL 명시로 수정. 최종 검사 CI 47492415112.
 
 - 최종 v0.10.1 CI 47492415112 (553d0ac7a14b116b425e93bf48c7cea97c54d199): Python 32/32(4.805초), JS 검사, 기존 Java 테스트 단계, Android compile/lint 및 APK 업로드 성공. https://github.com/overjizyday/MyRoutine/actions/runs/47492415112/artifacts/15921660490 . Android 후처리 진행 중 조회 시점. 실제 UI 미검증.
+
+
+## v0.13.27 — 하루 계획 입력 개편 (2026-12-19)
+- 서버 `plan_tools.py` 및 `/api/plans/preview`, `/api/plans/templates` 추가. 기존 DB 초기화 없이 `plan_templates` 테이블을 추가한다. 계획 복사/템플릿/일괄 텍스트 입력 미리보기는 일정 저장을 수행하지 않는다.
+- Android와 웹: 날짜 복사, 템플릿, 일괄 입력 (HH:MM-HH:MM 제목 / 종일 제목), 자동 초안, 다중 선택 삭제/시간 이동, 시간 충돌 확인 후 저장. 기존 완료 식별자와 자유 시간 보존, 신규 복사 항목은 새 ID·미완료 상태. 하루 1,000개 서버 한도로 통일.
+- 새 클라이언트는 조회한 revision을 저장에 사용하며 오래된 저장은 HTTP 409로 거절한다. 서버 및 앱 동시 업데이트 권장. 이전 클라이언트가 revision 없이 나중에 저장하는 경우는 기존 동작을 유지한다.
+- 기존 집중/기상/워치/가계부 코드는 보존하고 별도 전체 백업 기능은 추가하지 않는다. 서버 및 실기기 UI 검증 결과를 구분한다.
