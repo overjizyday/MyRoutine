@@ -113,3 +113,53 @@ class PlanToolsTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as stale:request('/api/plans',dict(day=self.day,items=[],confirmed=False,revision=first['revision']))
         self.assertEqual(stale.exception.code,409)
         self.assertEqual(len(self.s.plan(self.day)['items']),1)
+
+class NaturalAndTransferTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.s=Store(Path(tmp.name)/'routine.sqlite3');self.day='2027-01-02';self.target='2027-01-03'
+    def test_korean_input_preview_and_default_duration(self):
+        items,notes=plan_tools.parse_natural('2027-01-02 9시 수업, 12시 점심 (40분), 3시 운동 (45분)\n오후 6시~오후 7시 저녁\n종일 과제',self.day,60)
+        self.assertEqual([(x['title'],x.get('start'),x.get('end')) for x in items],[('수업',540,600),('점심',720,760),('운동',900,945),('저녁',1080,1140),('과제',None,None)])
+        self.assertTrue(any('오후' in x for x in notes));self.assertTrue(any('60분' in x for x in notes))
+        out=plan_tools.preview(self.s,dict(day=self.day,mode='natural',text='23:00~06:00 수면, 오전 9시 수업',default_duration=50))
+        self.assertEqual(out['items'][1]['end'],1800);self.assertEqual(self.s.plan(self.day)['items'],[])
+    def test_date_mismatch_invalid_line(self):
+        from datetime import date
+        with self.assertRaisesRegex(ValueError,'입력 날짜'):plan_tools.parse_natural('내일 9시 수업',self.day,today=date(2027,1,2))
+        with self.assertRaisesRegex(ValueError,'2번째 일정'):plan_tools.parse_natural('09:00 수업, 알수없음',self.day)
+        with self.assertRaises(ValueError):plan_tools.parse_natural('오후 13시 수업',self.day)
+        with self.assertRaises(ValueError):plan_tools.parse_natural('9시 수업 (0분)',self.day)
+    def test_buffer_fixed_and_overlap(self):
+        at=int(datetime(2027,1,2,9,0,tzinfo=KST).timestamp())
+        self.s.save_block('공부','고정 수업',at,3600,'once')
+        out=plan_tools.preview(self.s,dict(day=self.day,mode='natural',text='10:05 약속 (30분), 10:20 겹침 (30분)',buffer_minutes=15))
+        self.assertEqual(out['conflict_count'],1)
+        self.assertEqual(out['travel_count'],1);self.assertEqual(out['travel'][0]['gap'],5);self.assertTrue(out['travel'][0]['fixed'])
+        with self.assertRaises(ValueError):plan_tools.preview(self.s,dict(day=self.day,buffer_minutes=181))
+    def test_transfer_atomic_copy_and_move(self):
+        self.s.save_plan(self.day,[dict(id='abc',title='공부',start=600,end=660,description='설명',routine_group='care'),dict(id='def',title='운동',start=700,end=740)],False)
+        self.s.save_plan(self.target,[dict(id='other',title='식사',start=800,end=830)],False)
+        req=dict(day=self.day,target_day=self.target,ids=['abc'],move=False,revision=self.s.plan(self.day)['revision'])
+        preview=plan_tools.transfer(self.s,req)
+        self.assertEqual(len(self.s.plan(self.target)['items']),1)
+        copied=plan_tools.transfer(self.s,dict(req,action='apply',target_revision=preview['target_revision']))
+        self.assertEqual(copied['count'],1);self.assertEqual(len(self.s.plan(self.day)['items']),2)
+        new=next(x for x in self.s.plan(self.target)['items'] if x['title']=='공부')
+        self.assertNotEqual(new['id'],'abc');self.assertEqual(new['routine_group'],'care');self.assertEqual(new['description'],'설명')
+        req.update(ids=['def'],move=True)
+        preview=plan_tools.transfer(self.s,req)
+        plan_tools.transfer(self.s,dict(req,action='apply',target_revision=preview['target_revision']))
+        self.assertEqual([x['id'] for x in self.s.plan(self.day)['items']],['abc'])
+        self.assertEqual(len(self.s.plan(self.target)['items']),3)
+    def test_transfer_duplicate_completed_and_stale_conflict(self):
+        a=dict(id='abc',title='공부',start=600,end=660)
+        self.s.save_plan(self.day,[a,dict(id='done',title='완료',start=800,end=830,completed=True)],False)
+        self.s.save_plan(self.target,[dict(a,id='target')],False)
+        req=dict(day=self.day,target_day=self.target,ids=['abc'],move=True,revision=self.s.plan(self.day)['revision'])
+        with self.assertRaises(ValueError):plan_tools.transfer(self.s,req)
+        with self.assertRaises(ValueError):plan_tools.transfer(self.s,dict(req,ids=['done']))
+        p=plan_tools.transfer(self.s,dict(req,ids=['done'],move=False))
+        self.s.save_plan(self.target,[],False)
+        with self.assertRaises(plan_tools.PlanTransferConflict):plan_tools.transfer(self.s,dict(req,ids=['done'],move=False,action='apply',target_revision=p['target_revision']))
+        self.assertEqual(len(self.s.plan(self.day)['items']),2)
