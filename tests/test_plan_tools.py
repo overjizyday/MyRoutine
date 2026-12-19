@@ -38,15 +38,16 @@ class PlanToolsTests(unittest.TestCase):
     def test_template_roundtrip_delete_and_duplicate_name(self):
         item=self.item('샤워',600,630,id='id1',completed=True)
         templates=plan_tools.change_template(self.s,dict(name='평일',items=[item]))['templates']
-        self.assertEqual(templates[0]['count'],1)
-        uid=templates[0]['id']
+        own=next(t for t in templates if t['name']=='평일')
+        self.assertEqual(own['count'],1)
+        uid=own['id']
         with self.assertRaises(ValueError):plan_tools.change_template(self.s,dict(name='평일',items=[item]))
         a=plan_tools.preview(self.s,dict(day=self.day,mode='template',id=uid,items=[]))['items'][0]
         b=plan_tools.preview(self.s,dict(day=self.day,mode='template',id=uid,items=[]))['items'][0]
         self.assertNotEqual(a['id'],b['id'])
         self.assertFalse(a['completed'])
         self.s.save_plan(self.day,[a],False)
-        self.assertEqual(plan_tools.change_template(self.s,dict(action='delete',id=uid))['templates'],[])
+        self.assertNotIn(uid,[t['id'] for t in plan_tools.change_template(self.s,dict(action='delete',id=uid))['templates']])
         self.assertEqual(self.s.plan(self.day)['items'][0]['title'],'샤워')
 
     def test_text_overnight_and_reject_partial_failure(self):

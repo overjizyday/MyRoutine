@@ -39,6 +39,7 @@
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/deadline_live_wallpaper" />
         </service>
         <activity android:name=".PhotoCaptureActivity" android:exported="false" />
+        <activity android:name=".LifeActivity" android:exported="false" />
         <activity android:name=".PlanActivity" android:exported="false" />
         <activity android:name=".DeadlineActivity" android:exported="false" />
         <activity android:name=".SleepActivity" android:exported="false"/>

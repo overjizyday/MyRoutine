@@ -7,14 +7,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 try:
     from .lunar import lunar_date, lunar_occurrences
-    from . import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools
+    from . import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life
 except ImportError:
     from lunar import lunar_date, lunar_occurrences
-    import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools
+    import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.27'
+VERSION = '0.13.28'
 PLAN_LIMIT = 1000
 
 class PlanConflict(ValueError):
@@ -106,6 +106,7 @@ class Store:
                         for c in ('시험','과제'):
                             if c not in t['children'] and len(t['children'])<30:t['children'].append(c)
                 db.execute("UPDATE routine_settings SET value=? WHERE key='themes'",(json.dumps(themes,ensure_ascii=False),))
+            life.init(db)
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -342,7 +343,7 @@ class Store:
         for owner,anchor in owners:
             for p in self.plan(owner)['items']:
                 if p['kind']=='free' or (owner!=day and (p['kind']!='normal' or p['end']<=1440)):continue
-                add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',anchor+p['start']*60,anchor+p['end']*60,plan_day=owner,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False),habit=p.get('habit',''),description=p.get('description',''))
+                add('plan',p['id'],p['title'],p.get('theme') or '하루 계획',anchor+p['start']*60,anchor+p['end']*60,plan_day=owner,all_day=p['kind']=='all_day',lock=p.get('lock',False),photo=p.get('photo',False),completed=p.get('completed',False),habit=p.get('habit',''),routine_group=p.get('routine_group',''),description=p.get('description',''))
         rows.extend(calendar_io.set_rows(self,day,rows))
         # Completion is per occurrence, not per repeating schedule. Plan IDs are stable across time edits.
         with self.db() as db:
@@ -470,7 +471,7 @@ class Store:
         with self.db() as db:
             db.execute('INSERT OR REPLACE INTO routine_settings VALUES(?,?)',(key,json.dumps(value,ensure_ascii=False)))
     def macros(self):
-        return self.setting('macros',[
+        legacy=[
             dict(title='수면',theme='기타',start=0,duration=480,habit=''),
             dict(title='식사',theme='기타',start=720,duration=30,habit=''),
             dict(title='전공 공부',theme='공부 / 전공',start=840,duration=90,habit=''),
@@ -480,7 +481,20 @@ class Store:
             dict(title='손톱 확인·관리',theme='자기관리 / 청결',start=1260,duration=5,habit='nails'),
             dict(title='발톱 확인·관리',theme='자기관리 / 청결',start=1265,duration=5,habit='toenails'),
             dict(title='아침 루틴',theme='자기관리 / 청결',start=425,duration=30,habit=''),
-            dict(title='취침 준비',theme='자기관리 / 청결',start=1350,duration=30,habit='')])
+            dict(title='취침 준비',theme='자기관리 / 청결',start=1350,duration=30,habit='')]
+        saved=self.setting('macros',None)
+        if saved is not None and saved!=legacy:return saved
+        return [
+            dict(title='수면',theme='기타',start=0,duration=420,habit=''),
+            dict(title='아침 식사',theme='기타',start=440,duration=30,habit=''),
+            dict(title='점심 식사',theme='기타',start=720,duration=40,habit=''),
+            dict(title='저녁 식사',theme='기타',start=1080,duration=45,habit=''),
+            dict(title='전공 공부',theme='공부 / 전공',start=840,duration=90,habit=''),
+            dict(title='영어 공부',theme='공부 / 영어',start=1140,duration=20,habit='english'),
+            dict(title='운동',theme='자기관리 / 운동',start=1020,duration=45,habit='exercise',routine_group='exercise'),
+            dict(title='아침 세면',theme='자기관리 / 청결',start=420,duration=20,habit='',routine_group='care'),
+            dict(title='저녁 세면',theme='자기관리 / 청결',start=1320,duration=20,habit='',routine_group='care'),
+            dict(title='취침 준비',theme='자기관리 / 청결',start=1350,duration=30,habit='')]
     def save_macros(self,macros):
         if not isinstance(macros,list) or len(macros)>50: raise ValueError('매크로 최대 50개')
         clean=[]
@@ -489,6 +503,7 @@ class Store:
             title,theme,start,duration,habit=(m.get(k) for k in ('title','theme','start','duration','habit'))
             if not isinstance(title,str) or not title.strip() or len(title)>100 or not isinstance(theme,str) or len(theme)>40 or type(start) is not int or type(duration) is not int or not 0<=start<1440 or not 1<=duration<=1440 or start+duration>1440 or habit not in ('',*self.HABITS): raise ValueError('매크로 이름, 기본 시각, 길이 확인 (자정 이내)')
             clean.append(dict(title=title.strip(),theme=theme,start=start,duration=duration,habit=habit))
+            if m.get('routine_group'):clean[-1]['routine_group']=life.group_id(m['routine_group'])
         self.put_setting('macros',clean)
         return clean
     def save_habits(self,values):
@@ -502,6 +517,7 @@ class Store:
         with self.db() as db:
             rows=db.execute('SELECT day,items FROM daily_plans WHERE day<? ORDER BY day',(day,)).fetchall()
             archived=db.execute('SELECT day,snapshot FROM occurrence_completions WHERE day<?',(day,)).fetchall()
+            nested=db.execute("SELECT day,item_id FROM life_logs WHERE day<? AND status='done' AND item_id IN ('shave','nails','toenails')",(day,)).fetchall()
         done={k:set() for k in self.HABITS}
         for row in rows:
             for i in json.loads(row['items']):
@@ -509,6 +525,7 @@ class Store:
         for row in archived:
             habit=json.loads(row['snapshot']).get('habit')
             if habit in done: done[habit].add(date.fromisoformat(row['day']))
+        for r in nested: done[r['item_id']].add(date.fromisoformat(r['day']))
         result=[]
         for k,(title,soft,hard) in self.HABITS.items():
             v=settings.get(k,{}); enabled=v.get('enabled',False); since=date.fromisoformat(v.get('since',day))
@@ -548,7 +565,7 @@ class Store:
         present={i.get('habit') for i in items if i['kind']=='normal'}
         macros=self.macros()
         candidates=[m for m in macros if m['habit'] in required and m['habit'] not in present]
-        candidates += [m for m in macros if m['title'] in ('수면','식사','아침 루틴','취침 준비') or (m['habit'] in recommended and m['habit'] not in present)]
+        candidates += [m for m in macros if m['title'] in ('수면','식사','아침 식사','점심 식사','저녁 식사','아침 루틴','아침 세면','저녁 세면','취침 준비') or (m['habit'] in recommended and m['habit'] not in present)]
         additions=[]; conflicts=[]
         for m in candidates:
             if m['habit'] and m['habit'] in present: continue
@@ -557,6 +574,7 @@ class Store:
                 conflicts.append(m['title']); continue
             o=self.theme_options(m['theme'])
             item=dict(id=uuid.uuid4().hex,title=m['title'],theme=m['theme'],habit=m['habit'],start=start,end=end,kind='normal',lock=o.get('lock',False),photo=o.get('photo',False),completed=False)
+            if m.get('routine_group'):item['routine_group']=m['routine_group']
             if len(items)+len(additions)>=PLAN_LIMIT: break
             additions.append(item); present.add(m['habit'])
             _,gaps=self.plan_coverage(day,items+additions)
@@ -583,6 +601,8 @@ class Store:
             completed=completed or bool(prior.get(uid,{}).get('completed'))
             description=calendar_io.description_text(item.get('description',prior.get(uid,{}).get('description','')))
             clean.append(dict(description=description,title=title.strip(),start=start,end=end,kind=kind,id=uid,theme=theme,habit=habit if kind=='normal' else '',lock=lock if kind=='normal' else False,photo=photo if kind=='normal' else False,completed=completed if kind=='normal' else False))
+            gid=life.group_id(item.get('routine_group',prior.get(uid,{}).get('routine_group','')))
+            if gid and kind=='normal':clean[-1]['routine_group']=gid
         clean.sort(key=lambda x:(x['start'],x['end'],x['title']))
         return clean
 
@@ -606,7 +626,7 @@ class Store:
             raise PlanConflict('다른 화면에서 계획이 변경되었습니다. 변경 내용을 확인한 후 다시 불러오세요.')
         clean=self.clean_plan_items(items,{i['id']:i for i in prior_plan['items']})
         coverage,_=self.plan_coverage(day,clean)
-        missing=[h['title'] for h in self.habit_status(day) if h['state']=='required' and not any(i['habit']==h['id'] and i['kind']=='normal' for i in clean)]
+        missing=[h['title'] for h in self.habit_status(day) if h['state']=='required' and not any(i['kind']=='normal' and (i['habit']==h['id'] or (h['id'] in ('shave','nails','toenails') and i.get('routine_group')=='care')) for i in clean)]
         if confirmed and not exception.strip():
             if coverage<1200: raise ValueError('최소 20시간 계획 필요 (현재 %d분)'%coverage)
             if missing: raise ValueError('필수 계획 누락: '+', '.join(missing))
@@ -903,6 +923,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,DEADLINES.read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/ledger':
             return self.respond(200,Path(__file__).with_name('ledger.html').read_bytes(),'text/html; charset=utf-8')
+        if method=='GET' and path in ('/tasks','/routines','/manage'):
+            return self.respond(200,Path(__file__).with_name('life.html').read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/plans':
             return self.respond(200,PLANS.read_bytes(),'text/html; charset=utf-8')
         if not self.authorized(): return self.respond(401,{'error':'인증 실패'})
@@ -976,6 +998,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/timetable/skip':
                     s.skip_class(data.get('id'),data.get('day'),data.get('skip')); return self.respond(200,{'ok':True})
                 if path=='/api/macros': return self.respond(200,{'macros':s.save_macros(data.get('macros'))})
+                if path=='/api/life/day': return self.respond(200,life.read(s,data.get('day')))
+                if path in ('/api/life/group','/api/life/item','/api/life/log','/api/life/task'): return self.respond(200,life.change(s,path.rsplit('/',1)[1],data))
                 if path=='/api/habits': return self.respond(200,{'habits':s.habit_status(data.get('day'))})
                 if path=='/api/habits/settings':
                     s.save_habits(data.get('settings')); return self.respond(200,{'habits':s.habit_status(data.get('day'))})
