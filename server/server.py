@@ -7,14 +7,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 try:
     from .lunar import lunar_date, lunar_occurrences
-    from . import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life
+    from . import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life, sports
 except ImportError:
     from lunar import lunar_date, lunar_occurrences
-    import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life
+    import calendar_io, transit, ledger, github_sync, sleep_data, plan_tools, life, sports
 
 KST = timezone(timedelta(hours=9))
 EXPIRY = 3600  # do not deliver reminders more than one hour late
-VERSION = '0.13.30'
+VERSION = '0.13.31'
 PLAN_LIMIT = 1000
 
 class PlanConflict(ValueError):
@@ -107,6 +107,7 @@ class Store:
                             if c not in t['children'] and len(t['children'])<30:t['children'].append(c)
                 db.execute("UPDATE routine_settings SET value=? WHERE key='themes'",(json.dumps(themes,ensure_ascii=False),))
             life.init(db)
+            sports.init(db)
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -924,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,TIMETABLE.read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/deadlines':
             return self.respond(200,DEADLINES.read_bytes(),'text/html; charset=utf-8')
+        if method=='GET' and path=='/sports':
+            return self.respond(200,Path(__file__).with_name('sports.html').read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path=='/ledger':
             return self.respond(200,Path(__file__).with_name('ledger.html').read_bytes(),'text/html; charset=utf-8')
         if method=='GET' and path in ('/tasks','/routines','/manage'):
@@ -954,6 +957,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/app-settings': return self.respond(200,{'settings':s.app_settings()})
                 if path=='/api/agenda': return self.respond(200,s.agenda(datetime.now(KST).date().isoformat()))
                 if path=='/api/github-sync': return self.respond(200,self.server.github_sync.status() if self.server.github_sync else {'enabled':False,'interval_minutes':5,'result':'never'})
+                if path=='/api/sports/status': return self.respond(200,sports.status(s))
                 if path=='/api/ledger/sync-info': return self.respond(200,ledger.sync_info(s))
                 if path=='/api/life/groups': return self.respond(200,{'groups':life.options(s)})
                 if path=='/api/health': return self.respond(200,{'version':VERSION,'time':int(time.time())})
@@ -1014,6 +1018,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200,s.plan(data['day']))
                 if path=='/api/plans/get': return self.respond(200,s.plan(data.get('day')))
                 if path=='/api/plans/suggest': return self.respond(200,s.draft_suggestions(data.get('day')))
+                if path=='/api/sports/config': return self.respond(200,sports.config(s,data))
+                if path=='/api/sports/search': return self.respond(200,sports.search(s,data))
+                if path=='/api/sports/team': return self.respond(200,sports.change_team(s,data))
+                if path=='/api/sports/refresh': return self.respond(200,sports.refresh_requested(s,data))
+                if path=='/api/plans/transfer': return self.respond(200,plan_tools.transfer(s,data))
                 if path=='/api/plans/preview': return self.respond(200,plan_tools.preview(s,data))
                 if path=='/api/plans/templates': return self.respond(200,plan_tools.change_template(s,data))
                 if path=='/api/deadlines':
@@ -1047,9 +1056,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(data.get('id'),str): raise ValueError('id 필요')
                     ok=s.acknowledge(data['id']); return self.respond(200 if ok else 404,{'ok':ok})
             return self.respond(404,{'error':'없는 경로'})
-        except PlanConflict as e: return self.respond(409,{'error':str(e)})
+        except (PlanConflict,plan_tools.PlanTransferConflict) as e: return self.respond(409,{'error':str(e)})
         except (ValueError,TypeError,OverflowError,UnicodeError,KeyError,AttributeError) as e: return self.respond(400,{'error':str(e)})
-        except transit.TransitError as e: return self.respond(503,{'error':str(e)})
+        except (transit.TransitError,sports.SportsError) as e: return self.respond(503,{'error':str(e)})
         except sqlite3.Error: return self.respond(503,{'error':'DB 오류; 재시도 필요'})
     def log_message(self,fmt,*args):
         # Don't log bearer keys or request bodies.
@@ -1084,6 +1093,7 @@ def main():
             except sqlite3.Error as e: print('DB scheduler error:',e,flush=True)
             stop.wait(2)
     threading.Thread(target=scheduler,daemon=True).start()
+    sports.start(store,stop)
     server.github_sync=github_sync.start(store,args.data,stop,KST)
     print(f'MyRoutine v{VERSION} | http://{args.host}:{args.port}/\nToken file: {args.data / "token.txt"}',flush=True)
     try: server.serve_forever()

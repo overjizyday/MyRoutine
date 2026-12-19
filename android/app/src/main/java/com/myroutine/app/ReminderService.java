@@ -15,7 +15,7 @@ public class ReminderService extends Service {
     private ScheduledExecutorService widgetWorker;
     private CommuteMonitor commute; private boolean locationForeground;
     private ScheduledExecutorService worker; private SharedPreferences config,seen; private volatile boolean running;
-    static void channels(Context c){NotificationManager m=c.getSystemService(NotificationManager.class);m.createNotificationChannel(new NotificationChannel(SERVICE,"서버 연결 상태",NotificationManager.IMPORTANCE_LOW));NotificationChannel a=new NotificationChannel(ALERTS,"예약 알림",NotificationManager.IMPORTANCE_HIGH);a.enableVibration(true);m.createNotificationChannel(a);}
+    static void channels(Context c){SportsActivity.channel(c);NotificationManager m=c.getSystemService(NotificationManager.class);m.createNotificationChannel(new NotificationChannel(SERVICE,"서버 연결 상태",NotificationManager.IMPORTANCE_LOW));NotificationChannel a=new NotificationChannel(ALERTS,"예약 알림",NotificationManager.IMPORTANCE_HIGH);a.enableVibration(true);m.createNotificationChannel(a);}
     @Override public void onCreate(){super.onCreate();channels(this);config=getSharedPreferences("config",MODE_PRIVATE);seen=getSharedPreferences("seen",MODE_PRIVATE);clearOldScheduleAlerts();}
     // Remove only old calendar-start cards and focus lifecycle notices, not alarm or independent reminders.
     private void clearOldScheduleAlerts(){
@@ -103,15 +103,19 @@ public class ReminderService extends Service {
         String base=config.getString("address",""), token=config.getString("token","");NotificationManager nm=getSystemService(NotificationManager.class);
 
         try{JSONObject latest=Api.request(this,base,token,"/api/current",null);if(base.equals(config.getString("address",""))&&token.equals(config.getString("token",""))){currentChecked=SystemClock.elapsedRealtime();currentIdentity=DeadlineCache.identity(this);currentSchedule=latest;}}catch(Exception e){currentSchedule=null;}
-        if((Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)||!nm.areNotificationsEnabled()||nm.getNotificationChannel(ALERTS).getImportance()==NotificationManager.IMPORTANCE_NONE){state("예약 알림 권한 차단됨");return;}
+        if((Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)||!nm.areNotificationsEnabled() ){state("예약 알림 권한 차단됨");return;}
         JSONArray events=Api.request(this,base,token,"/api/pending",null).getJSONArray("events");
         for(int i=0;i<events.length()&&running;i++){JSONObject event=events.getJSONObject(i);String eid=event.getString("id");String key=base+"|"+eid;
             if(ScheduleAlertPolicy.calendarStart(event.optString("schedule_id"),event.optString("body"))){
                 // Current schedule is already represented by notification 1. Never post a second, stale start card.
                 nm.cancel(eid,2);Api.request(this,base,token,"/api/ack",new JSONObject().put("id",eid));continue;
             }
+            boolean sports=event.optString("schedule_id").startsWith("sports:");
+            String channel=sports?SportsActivity.CHANNEL:ALERTS;
+            if(nm.getNotificationChannel(channel).getImportance()==NotificationManager.IMPORTANCE_NONE){Api.request(this,base,token,"/api/ack",new JSONObject().put("id",eid));continue;}
+            PendingIntent destination=sports?PendingIntent.getActivity(this,87,new Intent(this,SportsActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT):open();
             if(!seen.contains(key)){
-                Notification n=new Notification.Builder(this,ALERTS).setSmallIcon(com.myroutine.app.R.drawable.ic_bell).setContentTitle(event.getString("title")).setContentText(event.getString("body")).setStyle(new Notification.BigTextStyle().bigText(event.getString("body"))).setWhen(event.getLong("due")*1000L).setShowWhen(true).setAutoCancel(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open()).build();
+                Notification n=new Notification.Builder(this,channel).setSmallIcon(com.myroutine.app.R.drawable.ic_bell).setContentTitle(event.getString("title")).setContentText(event.getString("body")).setStyle(new Notification.BigTextStyle().bigText(event.getString("body"))).setWhen(event.getLong("due")*1000L).setShowWhen(true).setAutoCancel(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(destination).build();
                 nm.notify(eid,2,n);if(!seen.edit().putLong(key,System.currentTimeMillis()).commit())throw new IllegalStateException("수신 기록 저장 실패");
             }
             Api.request(this,base,token,"/api/ack",new JSONObject().put("id",eid));

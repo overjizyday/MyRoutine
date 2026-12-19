@@ -21,7 +21,7 @@ public class PlanActivity extends Activity {
     private static final int LIMIT=1000;
     private String revision="",bulkDraft="";
     private JSONArray themes=new JSONArray(),macros=new JSONArray(),habits=new JSONArray(),groups=new JSONArray();
-    private LinearLayout quick; private EditText exception;
+    private LinearLayout quick; private EditText exception,travelBuffer;
     private final java.util.ArrayList<Row> entries=new java.util.ArrayList<>();
     private class Row {
         LinearLayout root;EditText title,start,end,description;Spinner kind,habit,routineGroup;ThemePicker theme;CheckBox lock,photo,done,selected;String id;
@@ -61,6 +61,8 @@ public class PlanActivity extends Activity {
         navButton(batch,"전체 선택").setOnClickListener(v->{if(!ready())return;boolean all=!entries.isEmpty();for(Row r:entries)all&=r.selected.isChecked();for(Row r:entries)r.selected.setChecked(!all);});
         navButton(batch,"선택 삭제").setOnClickListener(v->deleteSelected());
         navButton(batch,"시간 이동").setOnClickListener(v->shiftSelected());
+        LinearLayout moreBatch=new LinearLayout(this);root.addView(moreBatch);navButton(moreBatch,"길이 변경").setOnClickListener(v->durationSelected());navButton(moreBatch,"날짜 복사/이동").setOnClickListener(v->transferSelected());
+        travelBuffer=field(root,"일정 사이 이동 여유 (분 · 0~180)",getSharedPreferences("plan_ui",MODE_PRIVATE).getString("travel_buffer","0"),3);travelBuffer.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         exception=field(root,"휴식일·질병 등 예외 사유 (선택)","",200);watch(exception);
         rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);root.addView(rows);
         add=button(root,"계획 항목 추가");add.setOnClickListener(v->{if(ready()&&entries.size()<LIMIT){addRow(null);dirty=true;}});
@@ -139,20 +141,22 @@ public class PlanActivity extends Activity {
             a.put(obj("description",DescriptionUi.value(r.description.getText().toString()),"id",r.id,"title",title,"start",start,"end",end,"kind",k==2?"all_day":k==1?"free":"normal","theme",r.theme.selected(),"habit",ids.get(r.habit.getSelectedItemPosition()).toString(),"routine_group",((java.util.List<?>)r.routineGroup.getTag()).get(r.routineGroup.getSelectedItemPosition()).toString(),"lock",r.lock.isChecked(),"photo",r.photo.isChecked(),"completed",r.done.isChecked()));
         }return a;
     }
+    private int buffer(){int n;try{n=Integer.parseInt(travelBuffer.getText().toString().trim());}catch(NumberFormatException e){throw new IllegalArgumentException("이동 여유 0~180분을 입력하세요");}if(n<0||n>180)throw new IllegalArgumentException("이동 여유 0~180분");getSharedPreferences("plan_ui",MODE_PRIVATE).edit().putString("travel_buffer",Integer.toString(n)).apply();return n;}
     private void save(boolean confirmed){
         if(!ready())return;
         try{JSONArray draftItems=items();JSONObject payload=obj("day",day.toString(),"items",draftItems,"confirmed",confirmed,"exception",exception.getText().toString().trim(),"revision",revision);
-            send("/api/plans/preview",obj("day",day.toString(),"mode","check","items",draftItems),out->{
-                int count=out.optInt("conflict_count");if(count==0){request(payload);return;}
-                JSONArray overlap=out.optJSONArray("conflicts");StringBuilder detail=new StringBuilder(count+"개 시간 충돌이 있습니다. 그대로 저장할까요?");
+            send("/api/plans/preview",obj("day",day.toString(),"mode","check","items",draftItems,"buffer_minutes",buffer()),out->{
+                int count=out.optInt("conflict_count"),travel=out.optInt("travel_count");if(count==0&&travel==0){request(payload);return;}
+                JSONArray overlap=out.optJSONArray("conflicts");StringBuilder detail=new StringBuilder("시간 충돌 "+count+"건 · 이동 여유 부족 "+travel+"건. 그대로 저장할까요?");
                 for(int i=0;overlap!=null&&i<Math.min(8,overlap.length());i++){JSONObject x=overlap.optJSONObject(i);detail.append("\n • ").append(x.optString("first")).append(" / ").append(x.optString("second"));}
-                new AlertDialog.Builder(this).setTitle("시간 충돌 확인").setMessage(detail).setNegativeButton("돌아가기",null).setPositiveButton("저장",(d,w)->request(payload)).show();
+                JSONArray gaps=out.optJSONArray("travel");for(int i=0;gaps!=null&&i<Math.min(8,gaps.length());i++){JSONObject x=gaps.optJSONObject(i);detail.append("\n • ").append(x.optString("first")).append(" → ").append(x.optString("second")).append(" · ").append(x.optInt("gap")).append("분");}
+                new AlertDialog.Builder(this).setTitle("시간 충돌 / 이동 여유 확인").setMessage(detail).setNegativeButton("돌아가기",null).setPositiveButton("저장",(d,w)->request(payload)).show();
             });
         }
         catch(Exception e){status.setText(e.getMessage());}
     }
     private void enabled(android.view.View v,boolean on){v.setEnabled(on);if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)enabled(g.getChildAt(i),on);}}
-    private void setBusy(boolean v){busy=v;for(Button b:new Button[]{date,load,add,draft,confirm,today,tomorrow})b.setEnabled(!v);enabled(quick,!v);exception.setEnabled(!v);for(Row r:entries){enabled(r.root,!v);r.theme.setEnabled(!v);r.done.setEnabled(false);}}
+    private void setBusy(boolean v){busy=v;for(Button b:new Button[]{date,load,add,draft,confirm,today,tomorrow})b.setEnabled(!v);enabled(quick,!v);exception.setEnabled(!v);travelBuffer.setEnabled(!v);for(Row r:entries){enabled(r.root,!v);r.theme.setEnabled(!v);r.done.setEnabled(false);}}
     private void deleteSelected(){
         if(!ready())return;java.util.ArrayList<Row> picked=new java.util.ArrayList<>();for(Row r:entries)if(r.selected.isChecked())picked.add(r);
         if(picked.isEmpty()){status.setText("삭제할 일정을 선택하세요.");return;}
@@ -201,7 +205,7 @@ public class PlanActivity extends Activity {
         worker.execute(()->{JSONObject data=null;String error="";try{data=Api.request(this,base,token,path,payload);}catch(Exception e){error=e.getMessage();}JSONObject out=data;String message=error;runOnUiThread(()->{if(isDestroyed()||isFinishing())return;setBusy(false);if(out==null){status.setText(message);return;}if(!base.equals(config.getString("address",""))||!token.equals(config.getString("token",""))){status.setText("서버가 변경되었습니다.");return;}action.accept(out);});});
     }
     private void preview(String mode,JSONObject extra){
-        if(!ready())return;try{extra.put("mode",mode).put("day",day.toString()).put("items",items());send("/api/plans/preview",extra,this::previewDialog);}
+        if(!ready())return;try{extra.put("mode",mode).put("day",day.toString()).put("items",items()).put("buffer_minutes",buffer());send("/api/plans/preview",extra,this::previewDialog);}
         catch(Exception e){status.setText(e.getMessage());}
     }
     private String stamp(int n){return (n>=1440?"다음 날 ":"")+hm(n%1440);}
@@ -216,6 +220,10 @@ public class PlanActivity extends Activity {
         if(fixed!=null&&fixed.length()>0){detail.append("\n이미 반영된 고정 일정\n");for(int i=0;i<Math.min(20,fixed.length());i++){JSONObject x=fixed.optJSONObject(i);detail.append(" • ").append(stamp(x.optInt("start"))).append(" ").append(x.optString("title")).append("\n");}}
         detail.append("\n시간 충돌 ").append(out.optInt("conflict_count")).append("건\n");
         if(conflicts!=null)for(int i=0;i<Math.min(30,conflicts.length());i++){JSONObject x=conflicts.optJSONObject(i);detail.append(" • ").append(x.optString("first")).append(" / ").append(x.optString("second")).append(" (").append(stamp(x.optInt("start"))).append("–").append(stamp(x.optInt("end"))).append(")\n");}
+        JSONArray travel=out.optJSONArray("travel"),notes=out.optJSONArray("notes");
+        detail.append("\n이동 여유 부족 ").append(out.optInt("travel_count")).append("건\n");
+        for(int i=0;travel!=null&&i<Math.min(30,travel.length());i++){JSONObject x=travel.optJSONObject(i);detail.append(" • ").append(x.optString("first")).append(" → ").append(x.optString("second")).append(" · ").append(x.optInt("gap")).append("/").append(x.optInt("required")).append("분\n");}
+        for(int i=0;notes!=null&&i<Math.min(30,notes.length());i++)detail.append(" • ").append(notes.optString(i)).append("\n");
         for(String key:new String[]{"duplicates","rejected"}){JSONArray a=out.optJSONArray(key);if(a!=null&&a.length()>0){detail.append(key.equals("duplicates")?"\n동일 일정 제외: ":"\n기본 시각 충돌로 제안 제외: ");for(int i=0;i<Math.min(20,a.length());i++)detail.append(i==0?"":", ").append(a.optString(i));detail.append("\n");}}
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("계획 미리보기").setMessage(detail).setNegativeButton("닫기",null);
         if(additions!=null&&additions.length()>0)b.setPositiveButton("초안에 추가",(d,w)->{if(!ready())return;for(int i=0;i<additions.length();i++)addRow(additions.optJSONObject(i));dirty=true;status.setText("추가 완료 · 아직 서버에 저장되지 않았습니다.");});
@@ -225,8 +233,48 @@ public class PlanActivity extends Activity {
         if(!ready())return;LocalDate previous=day.minusDays(1);new DatePickerDialog(this,(d,y,m,dd)->preview("copy",obj("source_day",LocalDate.of(y,m+1,dd).toString())),previous.getYear(),previous.getMonthValue()-1,previous.getDayOfMonth()).show();
     }
     private void bulkText(){
-        if(!ready())return;EditText input=new EditText(this);input.setMinLines(5);input.setText(bulkDraft);input.setHint("07:00-07:30 기상\n09:00-10:00 공부\n종일 제출 마감");input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        new AlertDialog.Builder(this).setTitle("여러 일정 입력 (한 줄씩)").setView(input).setNegativeButton("취소",null).setPositiveButton("미리보기",(d,w)->{bulkDraft=input.getText().toString();preview("text",obj("text",bulkDraft));}).show();
+        if(!ready())return;LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);int pad=RoutineUi.dp(this,16);root.setPadding(pad,pad,pad,pad);
+        EditText input=new EditText(this);input.setMinLines(5);input.setText(bulkDraft);input.setHint("9시 수업, 12시 점심, 3시 운동 (45분)\n18:00-19:00 저녁\n종일 과제");input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);RoutineUi.field(input);RoutineUi.append(root,input,4,4);
+        EditText minutes=field(root,"종료 미입력 시 기본 길이 (분)","60",4);minutes.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        RoutineUi.label(root,"쉼표나 줄바꿈으로 구분. 날짜는 현재 선택 날짜와 일치해야 합니다. 오전/오후 명시 또는 24시간제를 권장합니다.",13);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("여러 일정 빠른 입력").setView(root).setNegativeButton("취소",null).setPositiveButton("미리보기",null).create();
+        d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{try{int duration=Integer.parseInt(minutes.getText().toString());if(duration<1||duration>1440)throw new IllegalArgumentException();bulkDraft=input.getText().toString();d.dismiss();preview("natural",obj("text",bulkDraft,"default_duration",duration));}catch(RuntimeException e){minutes.setError("1~1440분");}}));d.show();
+    }
+    private void durationSelected(){
+        if(!ready())return;EditText value=new EditText(this);value.setHint("소요 시간 (분)");value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("선택 일정 길이 변경").setView(value).setNegativeButton("취소",null).setPositiveButton("적용",null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{try{
+            int length=Integer.parseInt(value.getText().toString());if(length<1||length>1440)throw new IllegalArgumentException("1~1440분 입력");
+            java.util.ArrayList<Row> chosen=new java.util.ArrayList<>();java.util.ArrayList<Integer> ends=new java.util.ArrayList<>();
+            for(Row r:entries)if(r.selected.isChecked()&&r.kind.getSelectedItemPosition()!=2){int a=min(r.start.getText().toString());int e=a+length;if(a>=1440||e>2879||r.kind.getSelectedItemPosition()==1&&e>1440)throw new IllegalArgumentException("날짜 범위 또는 자유 시간 확인");chosen.add(r);ends.add(e);}
+            if(chosen.isEmpty())throw new IllegalArgumentException("시간 일정을 선택하세요");
+            for(int i=0;i<chosen.size();i++){int e=ends.get(i);chosen.get(i).end.setText(hm(e==1440?1440:e%1440));}dirty=true;dialog.dismiss();status.setText(chosen.size()+"개 길이 변경 · 충돌 확인 후 저장하세요.");
+        }catch(RuntimeException e){value.setError(e.getMessage());}}));dialog.show();
+    }
+    private void transferSelected(){
+        if(!ready())return;if(dirty){status.setText("먼저 현재 변경사항을 초안 저장하세요.");return;}
+        JSONArray ids=new JSONArray();for(Row r:entries)if(r.selected.isChecked())ids.put(r.id);
+        if(ids.length()==0){status.setText("날짜를 변경할 일정을 선택하세요.");return;}
+        LocalDate target=day.plusDays(1);
+        new DatePickerDialog(this,(d,y,m,dd)->{
+            LocalDate to=LocalDate.of(y,m+1,dd);
+            new AlertDialog.Builder(this).setTitle(to+" · 선택 "+ids.length()+"개").setItems(new String[]{"복사 · 원본 유지","이동 · 원본에서 제거"},(a,which)->{
+                try{
+                    JSONObject payload=obj("day",day.toString(),"target_day",to.toString(),"ids",ids,"revision",revision,"move",which==1,"action","preview","buffer_minutes",buffer());
+                    send("/api/plans/transfer",payload,out->{
+                        JSONArray additions=out.optJSONArray("items"),conflicts=out.optJSONArray("conflicts"),travel=out.optJSONArray("travel");
+                        int n=additions==null?0:additions.length(),c=out.optInt("conflict_count"),t=out.optInt("travel_count");
+                        StringBuilder info=new StringBuilder((which==1?"이동":"복사")+" "+n+"개 · 시간 충돌 "+c+"건 · 이동 여유 부족 "+t+"건\n변경된 날짜 계획은 미확정 초안이 됩니다.\n");
+                        for(int i=0;additions!=null&&i<Math.min(25,n);i++)info.append(" • ").append(additions.optJSONObject(i).optString("title")).append("\n");
+                        for(int i=0;conflicts!=null&&i<Math.min(8,conflicts.length());i++){JSONObject x=conflicts.optJSONObject(i);info.append("겹침: ").append(x.optString("first")).append(" / ").append(x.optString("second")).append("\n");}
+                        for(int i=0;travel!=null&&i<Math.min(8,travel.length());i++){JSONObject x=travel.optJSONObject(i);info.append("여유: ").append(x.optString("first")).append(" → ").append(x.optString("second")).append(" ").append(x.optInt("gap")).append("분\n");}
+                        if(out.optJSONArray("duplicates")!=null&&out.optJSONArray("duplicates").length()>0)info.append("동일 일정 제외 ").append(out.optJSONArray("duplicates").length()).append("개");
+                        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("날짜 변경 미리보기").setMessage(info).setNegativeButton("닫기",null);
+                        if(n>0)dialog.setPositiveButton("적용",(a1,b1)->{try{payload.put("action","apply").put("target_revision",out.optString("target_revision")).put("accept_conflicts",c>0||t>0);send("/api/plans/transfer",payload,result->{day=to;showDay();dirty=false;request(null);});}catch(JSONException e){status.setText("날짜 변경 요청 실패");}});dialog.show();
+                    });
+                }catch(RuntimeException e){status.setText(e.getMessage());}
+            }).setNegativeButton("취소",null).show();
+        },target.getYear(),target.getMonthValue()-1,target.getDayOfMonth()).show();
     }
     private void saveTemplate(){
         if(!ready())return;EditText name=new EditText(this);name.setSingleLine(true);name.setHint("예: 평일, 주말");new AlertDialog.Builder(this).setTitle("현재 계획을 템플릿으로 저장").setView(name).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->{try{send("/api/plans/templates",obj("action","save","name",name.getText().toString(),"items",items()),x->status.setText("템플릿 저장 완료"));}catch(Exception e){status.setText(e.getMessage());}}).show();
@@ -240,7 +288,7 @@ public class PlanActivity extends Activity {
     private JSONObject options(String name){String[] parts=name.split(" / ",2);for(int i=0;i<themes.length();i++){JSONObject t=themes.optJSONObject(i);if(t.optString("name").equals(parts[0])){JSONObject o=t.optJSONObject("options");if(o!=null){JSONObject v=o.optJSONObject(parts[parts.length-1]);if(v!=null)return v;}}}return new JSONObject();}
     private void renderQuick(){
         quick.removeAllViews();label(quick,"빠른 계획",18);
-        LinearLayout first=new LinearLayout(this);quick.addView(first);navButton(first,"날짜 복사").setOnClickListener(v->copyDay());navButton(first,"일괄 입력").setOnClickListener(v->bulkText());navButton(first,"자동 초안").setOnClickListener(v->preview("suggest",new JSONObject()));
+        LinearLayout first=new LinearLayout(this);quick.addView(first);navButton(first,"날짜 복사").setOnClickListener(v->copyDay());navButton(first,"문장 입력").setOnClickListener(v->bulkText());navButton(first,"자동 초안").setOnClickListener(v->preview("suggest",new JSONObject()));
         LinearLayout second=new LinearLayout(this);quick.addView(second);navButton(second,"템플릿 저장").setOnClickListener(v->saveTemplate());navButton(second,"불러오기").setOnClickListener(v->chooseTemplate(false));navButton(second,"템플릿 삭제").setOnClickListener(v->chooseTemplate(true));
         button(quick,"고정 일정 / 시간 충돌 확인").setOnClickListener(v->preview("check",new JSONObject()));
         LinearLayout more=new LinearLayout(this);more.setOrientation(LinearLayout.VERTICAL);Button toggle=button(quick,"매크로 / 반복 할 일 ▾");quick.addView(more);more.setVisibility(android.view.View.GONE);

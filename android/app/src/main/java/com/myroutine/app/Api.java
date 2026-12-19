@@ -25,7 +25,7 @@ final class Api {
         return u.toString().replaceAll("/+$", "");
     }
     private static boolean focusMutation(String path){
-        return path.equals("/api/completion")||path.equals("/api/blocks")||path.startsWith("/api/blocks/")||path.equals("/api/plans")||path.equals("/api/themes")||path.equals("/api/calendar/item")||path.equals("/api/calendar/set")||path.startsWith("/api/calendar/set/")||path.equals("/api/calendar/merge")||path.equals("/api/calendar/reset");
+        return path.equals("/api/completion")||path.equals("/api/blocks")||path.startsWith("/api/blocks/")||(path.equals("/api/plans")||path.equals("/api/plans/transfer"))||path.equals("/api/themes")||path.equals("/api/calendar/item")||path.equals("/api/calendar/set")||path.startsWith("/api/calendar/set/")||path.equals("/api/calendar/merge")||path.equals("/api/calendar/reset");
     }
     static JSONObject request(Context context,String base,String token,String path,JSONObject data) throws Exception {
         URL url=new URL(validate(base)+path);
@@ -38,11 +38,11 @@ final class Api {
             c=(HttpURLConnection)net.openConnection(url);
         } else c=(HttpURLConnection)url.openConnection();
         try {
-            c.setConnectTimeout(5000); c.setReadTimeout((path.equals("/api/completion/photo")||path.startsWith("/api/calendar/")||path.equals("/api/commute/query")||path.equals("/api/ledger/sync"))?45000:5000); c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(5000); c.setReadTimeout((path.equals("/api/completion/photo")||path.startsWith("/api/calendar/")||path.equals("/api/commute/query")||path.equals("/api/ledger/sync")||path.startsWith("/api/sports/")||path.equals("/api/plans/transfer"))?45000:5000); c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Authorization","Bearer "+token); c.setRequestProperty("Accept","application/json");
             if(data!=null){ c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type","application/json"); byte[] b=data.toString().getBytes(StandardCharsets.UTF_8); c.setFixedLengthStreamingMode(b.length); try(OutputStream out=c.getOutputStream()){out.write(b);} }
             int code=c.getResponseCode(); if(code<200||code>=300){
-                if(path.startsWith("/api/plans")&&(code==400||code==409)){
+                if((path.startsWith("/api/plans")||path.startsWith("/api/sports/"))&&(code==400||code==409||code==503)){
                     String message="";
                     try(InputStream in=c.getErrorStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()){
                         if(in!=null){byte[] b=new byte[1024];int n;while((n=in.read(b))!=-1&&out.size()+n<=8192)out.write(b,0,n);message=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)).optString("error");}
@@ -53,7 +53,7 @@ final class Api {
             }
             try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
                 byte[] b=new byte[4096]; int n; while((n=in.read(b))!=-1){if(out.size()+n>(path.startsWith("/api/calendar/")?12*1024*1024:32*1024*1024))throw new IOException("응답 크기 초과");out.write(b,0,n);} JSONObject response=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
-                if(data!=null&&focusMutation(path))FocusMonitor.scheduleChanged();
+                if(data!=null&&focusMutation(path)&&(!path.equals("/api/plans/transfer")||"apply".equals(data.optString("action"))))FocusMonitor.scheduleChanged();
                 return response;
             }
         } finally {c.disconnect();}
